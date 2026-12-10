@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <title>雀魂领币 · 雀印</title>
+  <rect x="3" y="3" width="58" height="58" rx="14" fill="#A84230"/>
+  <rect x="7" y="7" width="50" height="50" rx="11" fill="none" stroke="#DDAA75" stroke-width="1.4"/>
+  <path fill="#FFEDD1" d="M30 12c2.3 0 3.3 1.2 3.2 3.5l-.2 8.6c-.1 2.8-1.6 4.4-4.3 4.7l-1.7-3.1 2.3-.5.4-9.8-.8-2.6zM23.6 17.3l3.3 1.7c-2.5 4.2-5.5 7.2-9.6 9.1l-1.7-1.9c3.1-2.8 5.8-5.6 8-8.9zm12.7-.3c3.8 1.6 7.1 3.6 9.4 6.2l-2.9 2.9c-2.3-2.6-5.2-4.9-8.4-6.9zM24.6 26.8l3 1.7-1.5 2.3h19.2v3.1h-9v2.8h7.9v2.8h-7.9v2.7H44V45h-7.7v3.3h10.1v3.2H25.6v2.1h-3.8V37.7l-3.2 2.8-2-2.1c3.1-3.4 5.5-6.9 8-11.6zm1 7.1v2.8h6.9v-2.8zm0 5.6v2.7h6.9v-2.7zm0 5.5v3.3h6.9V45z"/>
+  <path fill="#FFEDD1" d="M33.6 26.1l3.5 1.3-2 4.4-3.1-1.1z"/>
+  <circle cx="47.5" cy="46.8" r="10.4" fill="#A84230"/>
+  <circle cx="47.5" cy="46.8" r="7.8" fill="#FFDA8D"/>
+  <circle cx="47.5" cy="46.8" r="5.9" fill="none" stroke="#C37A3A" stroke-width=".9"/>
+  <rect x="45.7" y="45" width="3.6" height="3.6" rx=".65" fill="#A84230"/>
+</svg>

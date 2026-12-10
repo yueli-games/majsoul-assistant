@@ -1,0 +1,51 @@
+name: Release
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-15
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Test
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          go test -count=1 ./...
+          go vet ./...
+      - name: Package and verify
+        env:
+          TAG: ${{ github.ref_name }}
+        run: bash scripts/package-release.sh "$TAG"
+      - name: Publish verified files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --json isDraft --jq '.isDraft' | grep -qx false; then
+            echo "Release $TAG is already public; not replacing assets."
+            exit 1
+          fi
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag --draft --title "雀魂领币 $TAG" --notes-file docs/release-notes.md
+          fi
+          gh release upload "$TAG" release/majsoul-coins-"$TAG"-macos-arm64.zip release/majsoul-coins-"$TAG"-windows-amd64.zip release/majsoul-coins-"$TAG"-linux-amd64.tar.gz release/SHA256SUMS.txt --clobber
+          gh release edit "$TAG" --draft=false

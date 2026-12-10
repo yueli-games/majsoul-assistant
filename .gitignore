@@ -1,0 +1,13 @@
+/dist/
+/.DS_Store
+.DS_Store
+.env
+.env.*
+*.secret
+*.dpapi
+*.log
+
+/cmd/majsoul-coins/brand_windows_amd64.syso
+/internal/desktop/brand/local-build.png
+/.local-brand/
+/release/

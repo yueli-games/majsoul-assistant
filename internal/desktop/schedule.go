@@ -14,9 +14,9 @@ import (
 	"time"
 )
 
-const nativeLabel = "com.yueli.majsoul-revive.desktop"
-const windowsName = "MajsoulReviveDesktop"
-const linuxUnit = "majsoul-revive-desktop"
+const nativeLabel = "io.github.yuelioi.majsoul-assistant"
+const windowsName = "MajsoulAssistant"
+const linuxUnit = "majsoul-assistant"
 
 func winTool(parts ...string) string {
 	root := os.Getenv("SystemRoot")
@@ -44,7 +44,7 @@ func launchConfig(exe string) string {
 }
 func unitConfig(exe string) (string, string) {
 	q := strings.NewReplacer("\\", "\\\\", "\"", "\\\"", "%", "%%").Replace(exe)
-	return "[Unit]\nDescription=Majsoul desktop scheduling check\n[Service]\nType=oneshot\nUMask=0077\nNoNewPrivileges=yes\nTimeoutStartSec=130\nExecStart=:\"" + q + "\" --tick\n",
+	return "[Unit]\nDescription=Majsoul Assistant scheduling check\n[Service]\nType=oneshot\nUMask=0077\nNoNewPrivileges=yes\nTimeoutStartSec=130\nExecStart=:\"" + q + "\" --tick\n",
 		"[Unit]\nDescription=Check Majsoul once a minute (no network unless due)\n[Timer]\nOnCalendar=*-*-* *:*:00\nAccuracySec=1s\nPersistent=false\n[Install]\nWantedBy=timers.target\n"
 }
 func nativePaths() (domain, base string, err error) {
@@ -61,40 +61,7 @@ func nativePaths() (domain, base string, err error) {
 	}
 	return "", filepath.Join(config, "systemd", "user", linuxUnit), nil
 }
-func guardLegacy() error {
-	switch runtime.GOOS {
-	case "darwin":
-		home, e := os.UserHomeDir()
-		if e != nil {
-			return e
-		}
-		if _, e = os.Stat(filepath.Join(home, "Library", "LaunchAgents", "com.yueli.majsoul-revive.plist")); e == nil {
-			return errors.New("检测到旧版定时任务，请先停用再启用桌面版")
-		} else if !errors.Is(e, os.ErrNotExist) {
-			return e
-		}
-	case "linux":
-		conf, e := os.UserConfigDir()
-		if e != nil {
-			return e
-		}
-		if _, e = os.Stat(filepath.Join(conf, "systemd", "user", "majsoul-revive.timer")); e == nil {
-			return errors.New("检测到旧版定时任务，请先停用再启用桌面版")
-		} else if !errors.Is(e, os.ErrNotExist) {
-			return e
-		}
-	case "windows":
-		if exec.Command(winTool("schtasks.exe"), "/Query", "/TN", "MajsoulRevive").Run() == nil {
-			return errors.New("检测到旧版定时任务，请先停用再启用桌面版")
-		}
-	}
-	return nil
-}
 func register() error {
-	if e := guardLegacy(); e != nil {
-		return e
-	}
-
 	exe, e := os.Executable()
 	if e != nil {
 		return e

@@ -62,7 +62,7 @@ func main() {
 		check(png.Encode(&b, drawMark(size)))
 		return b.Bytes()
 	}
-	const resources = "dist/雀魂领币.app/Contents/Resources"
+	const resources = "dist/雀魂助手.app/Contents/Resources"
 	check(os.MkdirAll(resources, 0755))
 	var mac bytes.Buffer
 	for _, item := range []struct {
@@ -78,8 +78,8 @@ func main() {
 	file.WriteString("icns")
 	check(binary.Write(&file, binary.BigEndian, uint32(mac.Len()+8)))
 	file.Write(mac.Bytes())
-	check(os.WriteFile(filepath.Join(resources, "MajsoulCoins.icns"), file.Bytes(), 0644))
-	check(os.WriteFile("dist/majsoul-coins.png", raster(256), 0644))
+	check(os.WriteFile(filepath.Join(resources, "MajsoulAssistant.icns"), file.Bytes(), 0644))
+	check(os.WriteFile("dist/majsoul-assistant.png", raster(256), 0644))
 	var pictures []image.Image
 	for _, size := range []int{16, 24, 32, 48, 64, 128, 256} {
 		pictures = append(pictures, drawMark(size))

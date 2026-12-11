@@ -11,28 +11,30 @@ if [[ "$(uname -s)" != Darwin ]]; then
   exit 1
 fi
 root="$PWD"
-prefix="majsoul-coins-$tag"
+prefix="majsoul-assistant-$tag"
 out="$root/release"
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$out" "$stage/windows" "$stage/linux" "$stage/macos"
 
 MAJSOUL_LOCAL_ICON="$root/packaging/brand/ichihime.png" bash scripts/build.sh
-app="$stage/macos/雀魂领币.app"
-ditto 'dist/雀魂领币.app' "$app"
+app="$stage/macos/雀魂助手.app"
+ditto 'dist/雀魂助手.app' "$app"
 plutil -replace CFBundleShortVersionString -string "${tag#v}" "$app/Contents/Info.plist"
 plutil -replace CFBundleVersion -string "${tag#v}" "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 test -s "$app/Contents/Resources/LocalIcon.icns"
-cp dist/majsoul-coins-windows-amd64.exe "$stage/windows/majsoul-coins.exe"
-install -m 755 dist/majsoul-coins-linux-amd64 "$stage/linux/majsoul-coins"
+cp dist/majsoul-assistant-windows-amd64.exe "$stage/windows/majsoul-assistant.exe"
+install -m 755 dist/majsoul-assistant-linux-amd64 "$stage/linux/majsoul-assistant"
 for platform in windows linux macos; do
   cp LICENSE README.md packaging/brand/NOTICE.md "$stage/$platform/"
+  mkdir -p "$stage/$platform/packaging/brand"
+  cp packaging/brand/{ichihime.png,NOTICE.md} "$stage/$platform/packaging/brand/"
 done
 ditto -c -k "$stage/macos" "$stage/$prefix-macos-arm64.zip"
 ditto -c -k "$stage/windows" "$stage/$prefix-windows-amd64.zip"
-COPYFILE_DISABLE=1 tar -czf "$stage/$prefix-linux-amd64.tar.gz" -C "$stage/linux" majsoul-coins LICENSE README.md NOTICE.md
+COPYFILE_DISABLE=1 tar -czf "$stage/$prefix-linux-amd64.tar.gz" -C "$stage/linux" majsoul-assistant LICENSE README.md NOTICE.md packaging
 (
   cd "$stage"
   shasum -a 256 "$prefix-macos-arm64.zip" "$prefix-windows-amd64.zip" "$prefix-linux-amd64.tar.gz" > SHA256SUMS.txt
@@ -42,10 +44,17 @@ mkdir "$stage/check-mac" "$stage/check-win" "$stage/check-linux"
 ditto -x -k "$stage/$prefix-macos-arm64.zip" "$stage/check-mac"
 ditto -x -k "$stage/$prefix-windows-amd64.zip" "$stage/check-win"
 tar -xzf "$stage/$prefix-linux-amd64.tar.gz" -C "$stage/check-linux"
-codesign --verify --strict "$stage/check-mac/雀魂领币.app"
-test "$(plutil -extract CFBundleShortVersionString raw "$stage/check-mac/雀魂领币.app/Contents/Info.plist")" = "${tag#v}"
-test -x "$stage/check-linux/majsoul-coins"
-GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" CGO_ENABLED=0 go run ./scripts/render-brand.go verify-windows "$stage/check-win/majsoul-coins.exe"
+codesign --verify --strict "$stage/check-mac/雀魂助手.app"
+test "$(plutil -extract CFBundleShortVersionString raw "$stage/check-mac/雀魂助手.app/Contents/Info.plist")" = "${tag#v}"
+test -x "$stage/check-linux/majsoul-assistant"
+for platform in mac win linux; do
+  test -s "$stage/check-$platform/packaging/brand/ichihime.png"
+  test -s "$stage/check-$platform/packaging/brand/NOTICE.md"
+done
+minimum="$(plutil -extract LSMinimumSystemVersion raw "$stage/check-mac/雀魂助手.app/Contents/Info.plist")"
+minos="$(vtool -show-build "$stage/check-mac/雀魂助手.app/Contents/MacOS/MajsoulAssistant" | awk '$1 == "minos" { print $2 }')"
+test "$minimum" = "$minos"
+GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" CGO_ENABLED=0 go run ./scripts/render-brand.go verify-windows "$stage/check-win/majsoul-assistant.exe"
 for file in "$prefix-macos-arm64.zip" "$prefix-windows-amd64.zip" "$prefix-linux-amd64.tar.gz" SHA256SUMS.txt; do
   mv -f "$stage/$file" "$out/$file"
 done

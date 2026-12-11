@@ -7,7 +7,7 @@
 *.dpapi
 *.log
 
-/cmd/majsoul-coins/brand_windows_amd64.syso
+/cmd/majsoul-assistant/brand_windows_amd64.syso
 /internal/desktop/brand/local-build.png
 /.local-brand/
 /release/

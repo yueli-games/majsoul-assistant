@@ -119,7 +119,11 @@ func (e *serverRejection) Error() string {
 }
 
 func rpcError(f Fields, name string) error {
-	if b := f.buf(1); b != nil {
+	tag := 1
+	if name == "Lobby.fetchMonthTicketInfo" || name == "Lobby.fetchServerTime" {
+		tag = 2
+	}
+	if b := f.buf(tag); b != nil {
 		e, err := decode(b)
 		if err != nil {
 			return err
@@ -207,7 +211,7 @@ func gatewayCacheFile() string {
 	if e != nil {
 		return ""
 	}
-	return filepath.Join(root, "majsoul-coins", "gateway-v1.json")
+	return filepath.Join(root, "majsoul-assistant", "gateway-v1.json")
 }
 func readCachedGateway(path string, now time.Time) (gatewayConfig, bool) {
 	if path == "" {
@@ -441,8 +445,8 @@ type Client struct {
 func (c *Client) close() { _ = c.ws.Close() }
 func (c *Client) rpc(ctx context.Context, name string, p []byte) (Fields, error) {
 	switch name {
-	case "Route.requestConnection", "Lobby.login", "Lobby.fetchReviveCoinInfo", "Lobby.fetchShopInfo":
-	case "Lobby.gainReviveCoin", "Lobby.buyFromZHP":
+	case "Route.requestConnection", "Lobby.login", "Lobby.fetchReviveCoinInfo", "Lobby.fetchShopInfo", "Lobby.fetchMonthTicketInfo", "Lobby.fetchServerTime":
+	case "Lobby.gainReviveCoin", "Lobby.buyFromZHP", "Lobby.payMonthTicket":
 		if !c.write {
 			return nil, errors.New("只读操作不允许写入")
 		}
@@ -743,6 +747,10 @@ func executeFirst(ctx context.Context, cred []byte, claim, buy bool, beforeLogin
 	return executeObserved(ctx, cred, claim, buy, beforeLogin, nil, nil)
 }
 func executeObserved(ctx context.Context, cred []byte, claim, buy bool, beforeLogin, beforeWrite func() error, observe func(Snapshot)) (string, error) {
+	return executeRewards(ctx, cred, claim, buy, false, beforeLogin, beforeWrite, observe)
+}
+
+func executeRewards(ctx context.Context, cred []byte, claim, buy, month bool, beforeLogin, beforeWrite func() error, observe func(Snapshot)) (text string, err error) {
 	c, s, e := sessionFirst(ctx, cred, claim, beforeLogin)
 	if e != nil {
 		return "", e
@@ -762,11 +770,27 @@ func executeObserved(ctx context.Context, cred []byte, claim, buy bool, beforeLo
 		}
 		return "余额 " + strconv.Itoa(s.Balance) + " 铜币 · 今天" + text, nil
 	}
-	if s.Claimed {
-		return "今天已经领取，未操作", nil
-	}
 	if s.Playing {
 		return "", errors.New("账号有未结束的对局，未操作")
+	}
+	if month {
+		monthText, monthErr := claimMonthTicket(ctx, c.rpc, beforeWrite)
+		defer func() {
+			if text == "" {
+				text = monthText
+			} else if monthText != "" {
+				text = monthText + " · " + text
+			}
+			err = errors.Join(monthErr, err)
+		}()
+		// A write may have reached the server, or the socket may be unusable.
+		// Do not send any more writes on this run after an uncertain result.
+		if monthErr != nil {
+			return "", nil
+		}
+	}
+	if s.Claimed {
+		return "复活币今天已领", nil
 	}
 	if s.Rank != 4 {
 		return "", errors.New("当前不是雀豪，未操作")

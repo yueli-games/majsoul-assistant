@@ -45,7 +45,7 @@ jobs:
             exit 1
           fi
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --verify-tag --draft --title "雀魂领币 $TAG" --notes-file docs/release-notes.md
+            gh release create "$TAG" --verify-tag --draft --title "雀魂助手 $TAG" --notes-file docs/release-notes.md
           fi
-          gh release upload "$TAG" release/majsoul-coins-"$TAG"-macos-arm64.zip release/majsoul-coins-"$TAG"-windows-amd64.zip release/majsoul-coins-"$TAG"-linux-amd64.tar.gz release/SHA256SUMS.txt --clobber
+          gh release upload "$TAG" release/majsoul-assistant-"$TAG"-macos-arm64.zip release/majsoul-assistant-"$TAG"-windows-amd64.zip release/majsoul-assistant-"$TAG"-linux-amd64.tar.gz release/SHA256SUMS.txt --clobber
           gh release edit "$TAG" --draft=false

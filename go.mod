@@ -1,4 +1,4 @@
-module github.com/Yuelioi/majsoul-coins
+module github.com/Yuelioi/majsoul-assistant
 
 go 1.27.3
 

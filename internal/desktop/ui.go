@@ -14,7 +14,7 @@ import (
 
 func desktop(m Manager, smoke bool) {
 	mygo.App.WhenReady(func() {
-		win := mygo.NewWindow(mygo.WindowOptions{Title: "雀魂领币", Width: 600, Height: 580, MinWidth: 530, MinHeight: 500,
+		win := mygo.NewWindow(mygo.WindowOptions{Title: "雀魂助手", Width: 600, Height: 580, MinWidth: 530, MinHeight: 500,
 			Content: ui.View(func() { deskView(m, smoke) })})
 		if runtime.GOOS == "darwin" {
 			if err := mygo.App.Dock.SetIcon(windowMark()); err != nil {
@@ -61,6 +61,7 @@ func deskView(m Manager, smoke bool) {
 	}
 	buy, on, busy := ui.NewSignal(initial.Buy), ui.NewSignal(initial.Enabled), ui.NewSignal(false)
 	catchUp := ui.NewSignal(initial.CatchUp)
+	monthTicket := ui.NewSignal(initial.MonthTicket)
 	pending := ui.NewSignal(initial.CleanupPending)
 	readLatest := func() string {
 		entries, e := m.history()
@@ -79,7 +80,7 @@ func deskView(m Manager, smoke bool) {
 	latest := ui.NewSignal(readLatest())
 	saving := ui.NewSignal(false)
 	saved := ui.NewSignal("")
-	savedForm := ui.NewSignal(Settings{Mode: initial.Mode, Start: initial.Start, End: initial.End, Buy: initial.Buy, CatchUp: initial.CatchUp})
+	savedForm := ui.NewSignal(Settings{Mode: initial.Mode, Start: initial.Start, End: initial.End, Buy: initial.Buy, CatchUp: initial.CatchUp, MonthTicket: initial.MonthTicket})
 	refreshing := ui.NewSignal(false)
 	nextRun := ui.NewSignal(m.planText())
 	ctx := ui.Current()
@@ -156,11 +157,11 @@ func deskView(m Manager, smoke bool) {
 		if runMode.Get() == 1 {
 			mode = "random"
 		}
-		return Settings{Mode: mode, Start: start.Get(), End: end.Get(), Buy: buy.Get(), CatchUp: catchUp.Get()}
+		return Settings{Mode: mode, Start: start.Get(), End: end.Get(), Buy: buy.Get(), CatchUp: catchUp.Get(), MonthTicket: monthTicket.Get()}
 	}
 	dirty := func() bool {
 		a, b := current(), savedForm.Get()
-		return a.Mode != b.Mode || a.Start != b.Start || (a.Mode == "random" && a.End != b.End) || a.Buy != b.Buy || a.CatchUp != b.CatchUp
+		return a.Mode != b.Mode || a.Start != b.Start || (a.Mode == "random" && a.End != b.End) || a.Buy != b.Buy || a.CatchUp != b.CatchUp || a.MonthTicket != b.MonthTicket
 	}
 	save := func() {
 		if busy.Get() {
@@ -212,7 +213,7 @@ func deskView(m Manager, smoke bool) {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(bg), s.Padding(17, 24, 13), s.Gap(12)).Children(func() {
 		ui.Row().Style(row, s.Gap(13)).Children(func() {
 			ui.Image(appMark).Style(s.Width(36), s.Height(36), s.NoShrink(true))
-			ui.Text("雀魂领币").Style(s.FontSize(21), s.FontWeight(s.Bold), s.TextColor(ink))
+			ui.Text("雀魂助手").Style(s.FontSize(21), s.FontWeight(s.Bold), s.TextColor(ink))
 		})
 		ui.Tabs(tab, "首页", "设置", "帮助").Style(s.Width(s.Fill), s.BorderWidth(0, 0, 1, 0), s.BorderColor(outline))
 		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
@@ -370,7 +371,9 @@ func deskView(m Manager, smoke bool) {
 							ui.Checkbox(catchUp, "错过后当天补领")
 						})
 						ui.Column().Style(card).Children(func() {
-							ui.Text("礼物").Style(section)
+							ui.Text("领取内容").Style(section)
+							ui.Checkbox(monthTicket, "顺便领月卡辉玉")
+							ui.Text("仅领已购月卡的每日奖励，不续费。").Style(body)
 							ui.Checkbox(buy, "自动购买绿色礼物")
 							ui.Text("每满 15,000 铜币先买一件，再领复活币。").Style(body)
 						})
@@ -392,13 +395,13 @@ func deskView(m Manager, smoke bool) {
 						})
 						ui.Column().Style(card).Children(func() {
 							ui.Text("领币与礼物").Style(section)
-							ui.Text("仅支持国际中文服的雀豪。余额低于 18,000 才能领。今天领过就不再领，礼物不够就不买。").Style(body)
+							ui.Text("仅支持国际中文服。复活币目前只适配雀豪，余额低于 18,000 才能领。今天领过就不再领，礼物不够就不买。").Style(body)
 						})
 						ui.Column().Style(card).Children(func() {
 							ui.Text("关于").Style(section)
 							ui.Text("作者：月离").Style(body)
 							ui.Row().Style(row).Children(func() {
-								ui.Button("GitHub").OnClick(func() { ctx.OpenURL("https://github.com/Yuelioi/majsoul-coins") })
+								ui.Button("GitHub").OnClick(func() { ctx.OpenURL("https://github.com/Yuelioi/majsoul-assistant") })
 								ui.Button("月离万事屋").OnClick(func() { ctx.OpenURL("https://www.yuelili.com/") })
 								ui.Button("B站").OnClick(func() { ctx.OpenURL("https://space.bilibili.com/4279370") })
 							})

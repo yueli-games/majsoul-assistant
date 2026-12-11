@@ -21,11 +21,11 @@ import (
 )
 
 type Settings struct {
-	Mode, Start, End, Seed string
-	Enabled, Buy, CatchUp  bool
-	CleanupPending         bool
-	ChangedDate            string
-	EarliestToday          int
+	Mode, Start, End, Seed             string
+	Enabled, Buy, CatchUp, MonthTicket bool
+	CleanupPending                     bool
+	ChangedDate                        string
+	EarliestToday                      int
 }
 type Day struct {
 	Date      string
@@ -44,11 +44,7 @@ func newManager() (Manager, error) {
 	if e != nil {
 		return Manager{}, e
 	}
-	name := "MajsoulRevive"
-	if runtime.GOOS == "linux" {
-		name = "majsoul-revive"
-	}
-	d = filepath.Join(d, name)
+	d = filepath.Join(d, "majsoul-assistant")
 	if e = os.MkdirAll(d, 0700); e != nil {
 		return Manager{}, e
 	}
@@ -417,16 +413,6 @@ func (m Manager) credential() ([]byte, error) {
 	if !errors.Is(e, os.ErrNotExist) {
 		return nil, errors.New("无法读取本机登录信息")
 	}
-	if runtime.GOOS == "darwin" {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		c := exec.CommandContext(ctx, filepath.Join(m.Dir, "credential-helper"), "read")
-		if b, e = c.Output(); e == nil && len(b) > 0 {
-			return b, nil
-		} else if ee, ok := e.(*exec.ExitError); ok && ee.ExitCode() != 10 {
-			return nil, errors.New("原钥匙串不可读，检查系统登录状态")
-		}
-	}
 	return nil, errors.New("尚未保存游戏账户")
 }
 func windowsCrypt(verb string, b []byte) ([]byte, error) {
@@ -555,6 +541,9 @@ func (m Manager) run(mode string) (text string, e error) {
 		msg := text
 		if e != nil {
 			msg = e.Error()
+			if text != "" {
+				msg = text + " · " + msg
+			}
 		}
 		if mode == "tick" && msg != "" {
 			_ = m.log(msg, e == nil)
@@ -571,5 +560,5 @@ func (m Manager) run(mode string) (text string, e error) {
 	if mode == "tick" {
 		beforeWrite = m.stillActive
 	}
-	return executeObserved(ctx, credential, mode != "query", s.Buy, beforeLogin, beforeWrite, m.cacheAccount)
+	return executeRewards(ctx, credential, mode != "query", s.Buy, s.MonthTicket, beforeLogin, beforeWrite, m.cacheAccount)
 }

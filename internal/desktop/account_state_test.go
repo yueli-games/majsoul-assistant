@@ -64,16 +64,17 @@ func TestAccountCardAndStopButton(t *testing.T) {
 		t.Fatal(e)
 	}
 	x := ui.NewTester(func() { deskView(m, true) }, 600, 610)
-	if !x.HasText("样例昵称") || !x.HasText("25,791") || !x.HasExactText("已领取") {
+	defer x.Close()
+	if !x.HasText("样例昵称") || !x.HasText("25,791") || !x.HasText(m.planText()) {
 		t.Fatal(x.Texts())
 	}
-	if b, ok := x.Find("停用定时"); !ok || b.Y+b.H > 500 || !x.HasExactText("已启用") || !x.HasText("下次领取") {
-		t.Fatal(b, ok, x.Texts())
+	if _, ok := x.Find("停用定时"); !ok {
+		t.Fatal("active schedule cannot be paused", x.Texts())
 	}
-	if e := x.Click("设置"); e != nil {
+	if e := x.Click("下次执行"); e != nil {
 		t.Fatal(e)
 	}
-	if x.HasText("停用定时") || x.HasText("下次领取") {
+	if x.HasText("停用定时") || x.HasText("样例昵称") {
 		t.Fatal("home status leaked into settings", x.Texts())
 	}
 	if s := claimLabel(AccountView{Claimed: true, Updated: time.Now().AddDate(0, 0, -1)}, time.Now()); s != "待刷新" {

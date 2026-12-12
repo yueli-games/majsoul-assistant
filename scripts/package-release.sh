@@ -29,12 +29,14 @@ cp dist/majsoul-assistant-windows-amd64.exe "$stage/windows/majsoul-assistant.ex
 install -m 755 dist/majsoul-assistant-linux-amd64 "$stage/linux/majsoul-assistant"
 for platform in windows linux macos; do
   cp LICENSE README.md packaging/brand/NOTICE.md "$stage/$platform/"
-  mkdir -p "$stage/$platform/packaging/brand"
+  mkdir -p "$stage/$platform/packaging/brand" "$stage/$platform/docs/screenshots"
   cp packaging/brand/{ichihime.png,NOTICE.md} "$stage/$platform/packaging/brand/"
+  cp docs/{tools.md,behavior.md} "$stage/$platform/docs/"
+  cp docs/screenshots/{home.png,tools.png,records.png} "$stage/$platform/docs/screenshots/"
 done
 ditto -c -k "$stage/macos" "$stage/$prefix-macos-arm64.zip"
 ditto -c -k "$stage/windows" "$stage/$prefix-windows-amd64.zip"
-COPYFILE_DISABLE=1 tar -czf "$stage/$prefix-linux-amd64.tar.gz" -C "$stage/linux" majsoul-assistant LICENSE README.md NOTICE.md packaging
+COPYFILE_DISABLE=1 tar -czf "$stage/$prefix-linux-amd64.tar.gz" -C "$stage/linux" majsoul-assistant LICENSE README.md NOTICE.md packaging docs
 (
   cd "$stage"
   shasum -a 256 "$prefix-macos-arm64.zip" "$prefix-windows-amd64.zip" "$prefix-linux-amd64.tar.gz" > SHA256SUMS.txt
@@ -50,6 +52,11 @@ test -x "$stage/check-linux/majsoul-assistant"
 for platform in mac win linux; do
   test -s "$stage/check-$platform/packaging/brand/ichihime.png"
   test -s "$stage/check-$platform/packaging/brand/NOTICE.md"
+  test -s "$stage/check-$platform/docs/tools.md"
+  test -s "$stage/check-$platform/docs/behavior.md"
+  test -s "$stage/check-$platform/docs/screenshots/home.png"
+  test -s "$stage/check-$platform/docs/screenshots/tools.png"
+  test -s "$stage/check-$platform/docs/screenshots/records.png"
 done
 minimum="$(plutil -extract LSMinimumSystemVersion raw "$stage/check-mac/雀魂助手.app/Contents/Info.plist")"
 minos="$(vtool -show-build "$stage/check-mac/雀魂助手.app/Contents/MacOS/MajsoulAssistant" | awk '$1 == "minos" { print $2 }')"

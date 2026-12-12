@@ -2,9 +2,13 @@ package desktop
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
+	"os/signal"
 	"time"
 )
 
@@ -12,6 +16,41 @@ func Run() {
 	arg := ""
 	if len(os.Args) > 1 {
 		arg = os.Args[1]
+	}
+	if arg == "--tools" || arg == "--query" {
+		if err := queryCLI(os.Args[1:], os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if len(os.Args) > 2 {
+		log.Fatal("此命令不接受额外参数，请用 --help 查看说明")
+	}
+	if arg == "--help" {
+		fmt.Println(`雀魂助手  ·  国际中文服
+直接运行                 打开桌面窗口
+--tools                  离线列出只读工具和查询名称
+--cache-art              缓存公开图鉴，不读取账号或登录
+--query records,tasks    一次登录查询指定项目，输出 JSON
+--query all              一次登录查询全部工具，输出 JSON
+--status                 查询铜币和复活币状态
+--probe                  检查公开配置与网关握手，不登录
+--probe-timing           检查公开配置和握手耗时，不登录
+
+查询需要先在窗口中验证账户。登录可能使游戏下线，请避开对局。`)
+		return
+	}
+	if arg == "--cache-art" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		if err := cacheGallery(ctx, func(done, total int) {
+			if done%50 == 0 || done == total {
+				fmt.Printf("图鉴缓存  %d / %d\n", done, total)
+			}
+		}); err != nil {
+			log.Fatal(err)
+		}
+		return
 	}
 	if arg == "--probe-timing" {
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
@@ -73,4 +112,40 @@ func Run() {
 	default:
 		log.Fatal("未知参数")
 	}
+}
+
+func queryCLI(args []string, output io.Writer) error {
+	enc := json.NewEncoder(output)
+	enc.SetIndent("", "  ")
+	if len(args) == 1 && args[0] == "--tools" {
+		return enc.Encode(toolCatalog)
+	}
+	if len(args) != 2 || args[0] != "--query" {
+		return errors.New("用法：--tools 或 --query records,tasks,bag（全部为 all）")
+	}
+	plan, err := selectTools(args[1])
+	if err != nil {
+		return err
+	}
+	m, err := newManager()
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	session := readSession{m: m}
+	defer session.close()
+	report, err := session.query(ctx, plan, false, nil)
+	if err != nil {
+		return err
+	}
+	if err = enc.Encode(report); err != nil {
+		return err
+	}
+	for _, result := range report.Results {
+		if result.Error != "" {
+			return errors.New("部分查询未完成，详见各项 error 字段")
+		}
+	}
+	return nil
 }

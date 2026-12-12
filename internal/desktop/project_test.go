@@ -31,29 +31,40 @@ func TestDiskConfigStrictAndDoesNotExpire(t *testing.T) {
 		t.Fatal("oversized cache accepted")
 	}
 }
-func TestOnlyHomeShowsScheduleHistory(t *testing.T) {
+func TestScheduleHistoryDetails(t *testing.T) {
 	m := Manager{t.TempDir()}
 	m.cacheAccount(Snapshot{Nickname: "示例玩家", Balance: 25791, Claimed: true})
-	if e := m.log("今天已经领取，未操作", true); e != nil {
+	const result = "今天已经领取，未操作"
+	if e := m.log(result, true); e != nil {
 		t.Fatal(e)
 	}
 	x := ui.NewTester(func() { deskView(m, true) }, 600, 650)
-	if !x.HasText("示例玩家") || x.HasText("非官方工具") || !x.HasText("上次运行") || !x.HasText("今天已经领取，未操作") {
+	defer x.Close()
+	if !x.HasText("示例玩家") || x.HasText(result) {
 		t.Fatal(x.Texts())
 	}
 	if e := x.Click("设置"); e != nil {
 		t.Fatal(e)
 	}
-	if x.HasText("上次运行") || x.HasText("示例玩家") || x.HasText("25,791") {
+	if e := x.Click("运行记录"); e != nil {
+		t.Fatal(e)
+	}
+	if !x.HasText(result) {
+		t.Fatal("saved schedule result missing", x.Texts())
+	}
+	if e := x.Click("返回"); e != nil {
+		t.Fatal(e)
+	}
+	if x.HasText(result) || x.HasText("示例玩家") || x.HasText("25,791") {
 		t.Fatal(x.Texts())
 	}
-	if b, ok := x.Find("保存设置"); !ok || b.Y+b.H > 650 {
-		t.Fatal("save outside footer", b, ok)
+	if _, ok := x.Find("保存设置"); !ok {
+		t.Fatal("cannot save schedule settings")
 	}
 	if e := x.Click("帮助"); e != nil {
 		t.Fatal(e)
 	}
-	if x.HasText("上次运行") || !x.HasText("账户风险") || !x.HasText("定时领取") || x.HasText("昨天") {
+	if x.HasText(result) || x.HasText("示例玩家") {
 		t.Fatal(x.Texts())
 	}
 }

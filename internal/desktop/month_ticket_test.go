@@ -68,7 +68,7 @@ func TestMonthTicketReward(t *testing.T) {
 					return nil, nil
 				}
 			}
-			got, err := claimMonthTicket(context.Background(), rpc, func() error {
+			got, _, err := claimMonthTicket(context.Background(), rpc, func() error {
 				checked = true
 				if tc.paused {
 					return errors.New("paused")

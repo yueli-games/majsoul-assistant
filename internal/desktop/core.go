@@ -319,19 +319,41 @@ func (m Manager) settingEnabled(v bool) error {
 }
 
 type AccountView struct {
-	Nickname string
-	AvatarID uint64
-	Balance  int
-	Claimed  bool
-	Updated  time.Time
+	Nickname      string
+	AvatarID      uint64
+	Balance       int
+	Claimed       bool
+	Updated       time.Time
+	ReviveChecked time.Time
+	Four, Three   Level
+	Playing       bool
 }
 
 func (m Manager) accountView() AccountView {
 	v, _ := readJSON(filepath.Join(m.Dir, "desktop-account-view.json"), AccountView{})
 	return v
 }
+
+func (m Manager) saveAccountView(v AccountView) error {
+	return jsonSave(filepath.Join(m.Dir, "desktop-account-view.json"), v)
+}
+
 func (m Manager) cacheAccount(s Snapshot) {
-	_ = jsonSave(filepath.Join(m.Dir, "desktop-account-view.json"), AccountView{Nickname: s.Nickname, AvatarID: s.AvatarID, Balance: s.Balance, Claimed: s.Claimed, Updated: time.Now()})
+	_ = m.saveAccountView(s.view(time.Now()))
+}
+
+// A profile response says nothing about today's revive reward. Only a
+// verified revive response may advance its timestamp. The caller holds
+// the account lock, and changing credentials writes a complete snapshot.
+func (m Manager) cacheProfile(s Snapshot, checked time.Time) error {
+	prev := m.accountView()
+	v := s.view(checked)
+	v.Claimed, v.ReviveChecked = prev.Claimed, prev.ReviveChecked
+	return m.saveAccountView(v)
+}
+
+func (s Snapshot) view(at time.Time) AccountView {
+	return AccountView{Nickname: s.Nickname, AvatarID: s.AvatarID, Balance: s.Balance, Claimed: s.Claimed, Updated: at, ReviveChecked: at, Four: s.Four, Three: s.Three, Playing: s.Playing}
 }
 func (m Manager) stillActive() error {
 	s, e := m.settings()
@@ -346,14 +368,20 @@ func (m Manager) stillActive() error {
 func (m Manager) planText() string {
 	s, e := m.settings()
 	if e != nil {
-		return "无法读取已保存的定时设置"
+		return "读取失败"
 	}
 	if !s.Enabled {
-		return "定时未启用"
+		if _, _, err := window(s); err != nil {
+			return "时间无效"
+		}
+		if s.Mode == "random" {
+			return s.Start + "–" + s.End
+		}
+		return s.Start
 	}
 	d, e := readJSON(filepath.Join(m.Dir, "desktop-day.json"), Day{})
 	if e != nil {
-		return "无法读取今天的运行状态"
+		return "读取失败"
 	}
 	now := time.Now()
 	for i := 0; i < 2; i++ {
@@ -371,16 +399,16 @@ func (m Manager) planText() string {
 		description := fmt.Sprintf("%02d:%02d", targetMinute/60, targetMinute%60)
 		if i == 0 && now.Hour()*60+now.Minute() > targetMinute {
 			if s.CatchUp && now.Hour()*60+now.Minute() > end {
-				return "下次：今天，等待补跑"
+				return "等待补跑"
 			}
-			return "下次：今天，当前时段待运行"
+			return "当前时段"
 		}
 		if i == 0 {
-			return "下次：今天 " + description
+			return "今天 " + description
 		}
-		return "下次：明天 " + description
+		return "明天 " + description
 	}
-	return "暂无下次运行时间"
+	return "暂无计划"
 }
 func (m Manager) history() ([]Entry, error) {
 	return readJSON(filepath.Join(m.Dir, "desktop-log.json"), []Entry{})
@@ -440,7 +468,8 @@ func windowsCrypt(verb string, b []byte) ([]byte, error) {
 	}
 	return dec[:n], nil
 }
-func (m Manager) remember(mail, pass string) (string, error) {
+func (q *readSession) remember(parent context.Context, mail, pass string) (string, error) {
+	m := q.m
 	mail = strings.TrimSpace(mail)
 	if len(mail) < 3 || len(mail) > 254 || strings.Count(mail, "@") != 1 || strings.ContainsAny(mail, " \t\r\n") || len(pass) == 0 || len(pass) > 1024 {
 		return "", errors.New("请填写有效的游戏邮箱和密码")
@@ -452,13 +481,18 @@ func (m Manager) remember(mail, pass string) (string, error) {
 		return "", e
 	}
 	defer unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 55*time.Second)
 	defer cancel()
-	var account Snapshot
-	_, e = executeObserved(ctx, record, false, false, nil, nil, func(v Snapshot) { account = v })
+	q.close()
+	client, account, e := session(ctx, record, false)
 	if e != nil {
 		return "", e
 	}
+	defer func() {
+		if q.client != client {
+			client.close()
+		}
+	}()
 	save := record
 	if runtime.GOOS == "windows" {
 		save, e = windowsCrypt("Protect", record)
@@ -467,10 +501,21 @@ func (m Manager) remember(mail, pass string) (string, error) {
 		}
 		defer clear(save)
 	}
-	if e = atomic(filepath.Join(m.Dir, "desktop-login"), save); e != nil {
+	if e = ctx.Err(); e != nil {
 		return "", e
 	}
-	m.cacheAccount(account)
+	path := filepath.Join(m.Dir, "desktop-login")
+	if e = atomic(path, save); e != nil {
+		return "", e
+	}
+	identity, e := os.Stat(path)
+	if e != nil {
+		return "", errors.New("无法确认已保存的账户")
+	}
+	q.profileAt = time.Now()
+	_ = m.saveAccountView(account.view(q.profileAt))
+	q.client, q.account, q.identity, q.blocked = client, account, identity, nil
+	q.park()
 	return "账户已验证并保存。", nil
 }
 func (m Manager) acquire() (func(), error) {
@@ -481,6 +526,9 @@ func (m Manager) acquire() (func(), error) {
 	return func() { _ = os.Remove(p) }, nil
 }
 func (m Manager) run(mode string) (text string, e error) {
+	if mode != "query" && mode != "tick" {
+		return "", errors.New("未知运行模式")
+	}
 	s, e := m.settings()
 	if e != nil {
 		return "", e
@@ -560,5 +608,5 @@ func (m Manager) run(mode string) (text string, e error) {
 	if mode == "tick" {
 		beforeWrite = m.stillActive
 	}
-	return executeRewards(ctx, credential, mode != "query", s.Buy, s.MonthTicket, beforeLogin, beforeWrite, m.cacheAccount)
+	return executeRewards(ctx, credential, mode == "tick", s.Buy, s.MonthTicket, beforeLogin, beforeWrite, m.cacheAccount)
 }

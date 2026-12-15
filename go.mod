@@ -1,4 +1,4 @@
-module github.com/Yuelioi/majsoul-assistant
+module github.com/yueli-games/majsoul-assistant
 
 go 1.27.3
 

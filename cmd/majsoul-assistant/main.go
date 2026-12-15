@@ -1,5 +1,5 @@
 package main
 
-import "github.com/Yuelioi/majsoul-assistant/internal/desktop"
+import "github.com/yueli-games/majsoul-assistant/internal/desktop"
 
 func main() { desktop.Run() }

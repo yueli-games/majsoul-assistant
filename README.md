@@ -10,7 +10,7 @@
 
 ## 开始使用
 
-[已发布版本](https://github.com/Yuelioi/majsoul-assistant/releases/latest) 可能与当前源码不同。
+[已发布版本](https://github.com/yueli-games/majsoul-assistant/releases/latest) 可能与当前源码不同。
 
 | 平台 | 运行方式 |
 | --- | --- |

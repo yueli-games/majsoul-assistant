@@ -244,7 +244,7 @@ func (d *desk) help(l layout) {
 		subheading("关于")
 		paragraph("雀魂助手由月离开发，是非官方工具。")
 		ui.Row().Style(fullRow(8)).Children(func() {
-			open("GitHub", "https://github.com/Yuelioi/majsoul-assistant")
+			open("GitHub", "https://github.com/yueli-games/majsoul-assistant")
 			open("月离万事屋", "https://www.yuelili.com/")
 			open("B站", "https://space.bilibili.com/4279370")
 		})

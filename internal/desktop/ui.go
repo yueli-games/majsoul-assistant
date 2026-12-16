@@ -96,9 +96,8 @@ func deskView(m Manager, smoke bool) {
 	cached := m.accountView()
 	have := !cached.Updated.IsZero()
 	if !smoke {
-		record, e := m.credential()
+		_, e := m.gameCredentials()
 		have = e == nil
-		clear(record)
 	}
 	lifetime, cancel := context.WithCancel(context.Background())
 	d := &desk{
@@ -209,12 +208,8 @@ func (d *desk) watchLocalState() {
 					if refresh {
 						d.syncLocal()
 					}
-					if c := d.session.client; c != nil {
-						select {
-						case <-c.walletChanges:
-							d.readWallet(notificationRead)
-						default:
-						}
+					if d.session.balanceChanged() {
+						d.readWallet(notificationRead)
 					}
 				})
 			}

@@ -3,7 +3,6 @@ package desktop
 import (
 	"cmp"
 	"context"
-	"errors"
 	"slices"
 )
 
@@ -19,23 +18,13 @@ type attachmentInfo struct {
 }
 
 func readMail(ctx context.Context, r *reader) (any, error) {
-	f, err := r.call(ctx, "Lobby.fetchMailInfo", nil)
+	box, err := r.client.Mailbox(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := mailSummary{Pending: []attachmentInfo{}}
-	err = f.each(2, func(row Fields) error {
-		if row.numbers(1, 7, 8) != nil || row.num(1) == 0 || row.flags(3) != nil {
-			return errors.New("邮件摘要格式有变化")
-		}
-		out.Count++
-		if row.num(3) == 0 && len(row[6]) > 0 {
-			out.Pending = append(out.Pending, attachmentInfo{Created: row.num(7), Expires: row.num(8), Slots: len(row[6])})
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
+	out := mailSummary{Count: box.Total, Pending: []attachmentInfo{}}
+	for _, row := range box.Pending {
+		out.Pending = append(out.Pending, attachmentInfo{Created: unixSeconds(row.CreatedAt), Expires: unixSeconds(row.ExpiresAt), Slots: row.Slots})
 	}
 	slices.SortStableFunc(out.Pending, func(a, b attachmentInfo) int {
 		if a.Expires == 0 && b.Expires != 0 {
@@ -58,36 +47,10 @@ type friendsInfo struct {
 }
 
 func readFriends(ctx context.Context, r *reader) (any, error) {
-	f, err := r.call(ctx, "Lobby.fetchFriendList", nil)
+	friends, err := r.client.Friends(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if err = f.numbers(3, 4); err != nil {
-		return nil, err
-	}
-	out := friendsInfo{Limit: f.num(3), Total: len(f[2])}
-	err = f.each(2, func(row Fields) error {
-		if len(row[2]) == 0 {
-			return nil
-		}
-		state, err := row.nested(2)
-		if err != nil {
-			return err
-		}
-		if err = state.flags(4); err != nil {
-			return err
-		}
-		out.Known++
-		if state.num(4) == 1 {
-			out.Online++
-		}
-		if len(state.buf(5)) > 0 {
-			out.Playing++
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
+	return friendsInfo{Limit: uint64(friends.Limit), Total: friends.Total, Known: friends.Known,
+		Online: friends.Online, Playing: friends.Playing}, nil
 }

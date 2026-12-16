@@ -16,8 +16,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
-	"strings"
 	"time"
+
+	"github.com/yueli-games/majsoul-go"
 )
 
 type Settings struct {
@@ -302,11 +303,9 @@ func (m Manager) settingEnabled(v bool) error {
 		return e
 	}
 	markChanged(&s, time.Now())
-	record, e := m.credential()
-	if e != nil {
+	if _, e = m.gameCredentials(); e != nil {
 		return e
 	}
-	clear(record)
 	if e = register(); e != nil {
 		return e
 	}
@@ -470,12 +469,16 @@ func windowsCrypt(verb string, b []byte) ([]byte, error) {
 }
 func (q *readSession) remember(parent context.Context, mail, pass string) (string, error) {
 	m := q.m
-	mail = strings.TrimSpace(mail)
-	if len(mail) < 3 || len(mail) > 254 || strings.Count(mail, "@") != 1 || strings.ContainsAny(mail, " \t\r\n") || len(pass) == 0 || len(pass) > 1024 {
-		return "", errors.New("请填写有效的游戏邮箱和密码")
+	const invalidInput = "请填写有效的游戏邮箱和密码"
+	if len(pass) > 1024 {
+		return "", errors.New(invalidInput)
 	}
-	record := hashLogin(mail, pass)
-	defer clear(record)
+	password := []byte(pass)
+	cred, e := majsoul.NewCredentials(mail, password)
+	clear(password)
+	if e != nil {
+		return "", errors.New(invalidInput)
+	}
 	unlock, e := m.acquire()
 	if e != nil {
 		return "", e
@@ -484,15 +487,17 @@ func (q *readSession) remember(parent context.Context, mail, pass string) (strin
 	ctx, cancel := context.WithTimeout(parent, 55*time.Second)
 	defer cancel()
 	q.close()
-	client, account, e := session(ctx, record, false)
+	client, account, e := sessionFirst(ctx, cred, nil)
 	if e != nil {
 		return "", e
 	}
 	defer func() {
 		if q.client != client {
-			client.close()
+			client.Close()
 		}
 	}()
+	record := cred.ExportLoginRecord()
+	defer clear(record)
 	save := record
 	if runtime.GOOS == "windows" {
 		save, e = windowsCrypt("Protect", record)
@@ -597,16 +602,24 @@ func (m Manager) run(mode string) (text string, e error) {
 			_ = m.log(msg, e == nil)
 		}
 	}()
-	credential, e := m.credential()
+	credential, e := m.gameCredentials()
 	if e != nil {
 		return "", e
 	}
-	defer clear(credential)
 	ctx, cancel := context.WithTimeout(context.Background(), 110*time.Second)
 	defer cancel()
-	var beforeWrite func() error
-	if mode == "tick" {
-		beforeWrite = m.stillActive
+	c, account, e := sessionFirst(ctx, credential, beforeLogin)
+	if e != nil {
+		return "", e
 	}
-	return executeRewards(ctx, credential, mode == "tick", s.Buy, s.MonthTicket, beforeLogin, beforeWrite, m.cacheAccount)
+	defer c.Close()
+	m.cacheAccount(account)
+	if mode == "query" {
+		return rewardStatus(account), nil
+	}
+	plan := rewardPlan{
+		buy: s.Buy, month: s.MonthTicket,
+		beforeWrite: m.stillActive, observe: m.cacheAccount, checkShop: verifyShop,
+	}
+	return plan.run(ctx, c, account)
 }

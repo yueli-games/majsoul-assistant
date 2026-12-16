@@ -1,9 +1,12 @@
 package desktop
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/yueli-games/majsoul-go"
 )
 
 func TestDailySchedule(t *testing.T) {
@@ -55,26 +58,37 @@ func TestNativeConfig(t *testing.T) {
 		t.Fatal(a, b)
 	}
 }
-func TestProtoAndStock(t *testing.T) {
-	f, e := decode(joinBytes(vv(1, 4), vv(1, 6), bb(2, []byte{1, 2})))
-	if e != nil || len(f[1]) != 2 || f.num(1) != 4 {
-		t.Fatal(f, e)
+func TestVerifiedStock(t *testing.T) {
+	shop := majsoul.Shop{Goods: []majsoul.Good{{ID: 2}, {ID: 4, Bought: 4}, {ID: 6}}}
+	stock, err := stockList(shop)
+	if err != nil || len(stock) != 2 || stock[0].Gift.ID != 2 || stock[0].Left != 4 {
+		t.Fatal(stock, err)
 	}
-	if _, e = decode([]byte{0x0a, 0x80}); e == nil {
-		t.Fatal("parsed corrupt protobuf")
+	for _, invalid := range []majsoul.Good{{ID: 2}, {ID: 8, Bought: 5}, {ID: 99999}} {
+		if _, err := stockList(majsoul.Shop{Goods: append(shop.Goods, invalid)}); err == nil {
+			t.Fatal("accepted invalid stock", invalid)
+		}
 	}
-	shop, _ := decode(bb(2, bb(1, joinBytes(bb(1, []byte{2, 4, 6}), bb(2, joinBytes(vv(1, 4), vv(2, 4)))))))
-	g, e := chooseGift(shop)
-	if e != nil || g.ID != 2 {
-		t.Fatal(g, e)
+}
+
+func TestLoginRecord(t *testing.T) {
+	const email = "mock@example.invalid"
+	cred, err := majsoul.NewCredentials(email, []byte("not-a-real-password"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	p, e := loginPacket(hashLogin("mock@example.invalid", "not-a-real-password"))
-	if e != nil {
-		t.Fatal(e)
+	record := cred.ExportLoginRecord()
+	defer clear(record)
+	user, digest, ok := bytes.Cut(record, []byte{'\n'})
+	if !ok || string(user) != email || len(digest) != 64 {
+		t.Fatal("unexpected login record format")
 	}
-	fields, e := decode(p)
-	if e != nil || len(fields.buf(2)) != 64 || len(fields[7]) != 0 {
-		t.Fatal("unexpected login fields")
+	restored, err := majsoul.ParseLoginRecord(record)
+	if err != nil || restored != cred {
+		t.Fatal("saved login could not be restored")
+	}
+	if _, err := majsoul.ParseLoginRecord(record[:len(record)-1]); err == nil {
+		t.Fatal("invalid login accepted")
 	}
 }
 

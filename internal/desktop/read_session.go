@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/yueli-games/majsoul-go"
 )
 
 // A window owns one read-only stream. All operations run in its serial worker.
@@ -15,7 +17,7 @@ const idleReadTimeout = 2 * time.Minute
 
 type readSession struct {
 	m         Manager
-	client    *Client
+	client    *majsoul.Client
 	account   Snapshot
 	profileAt time.Time
 	identity  os.FileInfo
@@ -29,10 +31,9 @@ func (q *readSession) close() {
 		q.idle = nil
 	}
 	if q.client != nil {
-		q.client.close()
-		<-q.client.done
-		if q.client.readErr != nil {
-			q.blocked = q.client.readErr
+		q.client.Close()
+		if errors.Is(q.client.Err(), majsoul.ErrSignedOut) {
+			q.blocked = errOtherLogin
 		}
 	}
 	q.client = nil
@@ -42,11 +43,12 @@ func (q *readSession) close() {
 }
 
 func (q *readSession) park() {
-	if q.client.broken {
+	if q.client.Err() != nil {
 		q.close()
 		return
 	}
-	q.idle = time.AfterFunc(idleReadTimeout, q.client.close)
+	c := q.client
+	q.idle = time.AfterFunc(idleReadTimeout, func() { c.Close() })
 }
 
 type readMode uint8
@@ -77,7 +79,7 @@ func (q *readSession) open(ctx context.Context, mode readMode) (bool, error) {
 		active := q.idle.Stop()
 		q.idle = nil
 		select {
-		case <-q.client.done:
+		case <-q.client.Done():
 			active = false
 		default:
 		}
@@ -98,12 +100,11 @@ func (q *readSession) open(ctx context.Context, mode readMode) (bool, error) {
 		return false, q.blocked
 	}
 	q.blocked = nil
-	cred, err := q.m.credential()
+	cred, err := q.m.gameCredentials()
 	if err != nil {
 		return false, err
 	}
-	defer clear(cred)
-	c, a, err := login(ctx, cred, false, nil)
+	c, a, err := login(ctx, cred, nil)
 	if err != nil {
 		if ctx.Err() == nil {
 			q.blocked = errors.New("上次连接未成功，请点刷新重新连接")
@@ -136,11 +137,11 @@ func (q *readSession) read(ctx context.Context, mode readMode, needBalance bool,
 		return err
 	}
 	defer q.park()
-	r := reader{call: q.client.rpc, checkShop: verifyShop}
+	r := reader{client: q.client, checkShop: verifyShop}
 	refresh := reused && needBalance && (mode != automaticRead || !q.freshProfile(q.m.accountView(), time.Now()))
 	if refresh {
 		q.profileAt = time.Time{}
-		fresh, e := fetchOwnAccount(ctx, q.client.rpc, q.account)
+		fresh, e := fetchOwnAccount(ctx, q.client, q.account)
 		r.balanceErr = e
 		if e == nil {
 			q.account = fresh
@@ -158,20 +159,16 @@ func (q *readSession) read(ctx context.Context, mode readMode, needBalance bool,
 	return nil
 }
 
-// Only a verified response for this login can replace its balance.
-func fetchOwnAccount(ctx context.Context, rpc lobbyCall, current Snapshot) (Snapshot, error) {
-	f, err := rpc(ctx, "Lobby.fetchAccountInfo", vv(1, current.accountID))
-	if err != nil {
-		return Snapshot{}, err
+// The SDK closes the notification stream on disconnect. A closed channel
+// must never cause a wallet read or wake a parked login.
+func (q *readSession) balanceChanged() bool {
+	if q.client == nil {
+		return false
 	}
-	data, err := f.nested(2)
-	if err != nil || current.accountID == 0 || data.num(1) != current.accountID {
-		return Snapshot{}, errors.New("无法核实当前账户余额")
+	select {
+	case _, ok := <-q.client.BalanceChanges():
+		return ok && q.client.Err() == nil
+	default:
+		return false
 	}
-	snapshot, err := snapshotFromAccount(data, current.accountID, current.Playing)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	snapshot.Claimed = current.Claimed
-	return snapshot, nil
 }

@@ -1,18 +1,21 @@
 package desktop
 
 import (
-	"github.com/egoist/mygo/ui"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/yueli-games/majsoul-go"
+	"github.com/yueli-games/majsoul-go/catalog"
 )
 
 func TestDiskConfigStrictAndDoesNotExpire(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "gateway.json")
 	now := time.Now()
-	good := gatewayConfig{version: "0.11.252.w", url: "https://game.maj-soul.com"}
+	good := majsoul.Gateway{Web: "0.11.252.w", URL: "https://game.maj-soul.com", Package: catalog.PackageVersion}
 	saveCachedGateway(path, good, now)
 	if v, ok := readCachedGateway(path, now.Add(time.Second)); !ok || v != good {
 		t.Fatal(v, ok)
@@ -20,9 +23,15 @@ func TestDiskConfigStrictAndDoesNotExpire(t *testing.T) {
 	if v, ok := readCachedGateway(path, now.AddDate(1, 0, 0)); !ok || v != good {
 		t.Fatal("old valid cache should still be accepted", v, ok)
 	}
-	saveCachedGateway(path, gatewayConfig{version: good.version, url: "https://maj-soul.com.example.net"}, now)
-	if _, ok := readCachedGateway(path, now); ok {
-		t.Fatal("non-MajSoul cached URL accepted")
+	for _, bad := range []majsoul.Gateway{
+		{Web: good.Web, URL: "https://maj-soul.com.example.net", Package: good.Package},
+		{Web: good.Web, URL: good.URL, Package: "0.0.0"},
+		{Web: "malformed", URL: good.URL, Package: good.Package},
+	} {
+		saveCachedGateway(path, bad, now)
+		if _, ok := readCachedGateway(path, now); ok {
+			t.Fatal("untrusted gateway accepted", bad)
+		}
 	}
 	if e := os.WriteFile(path, []byte(strings.Repeat("x", 4097)), 0600); e != nil {
 		t.Fatal(e)

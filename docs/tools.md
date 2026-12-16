@@ -37,11 +37,11 @@
 
 ## 12 项查询
 
-表中方法均属于 `Lobby`。新连接从登录回执取得余额。复用连接时，自动打开复活币或杂货屋可共用刚核实的余额。余额过期、手动刷新这两页或点击「刷新全部」时调用 `fetchAccountInfo`，同一批次只读一次。已连接时收到 `NotifyAccountUpdate` 中的铜币变动（编号 `100002`）会直接核对余额。账户编号不匹配时保留上次的金额并停止涉及余额的查询。
+桌面和命令行共用 [majsoul-go](https://github.com/yueli-games/majsoul-go) 的只读查询。表中的方法名可在 [SDK 接口索引](https://github.com/yueli-games/majsoul-go/blob/main/docs/api.md) 中查到验证状态。新连接从登录回执取得余额。复用连接时，自动打开复活币或杂货屋可共用刚核实的余额。余额过期、手动刷新这两页或点击「刷新全部」时调用 `fetchAccountInfo`，同一批次只读一次。已连接时收到 `NotifyAccountUpdate` 中的铜币变动（编号 `100002`）会直接核对余额。账户编号不匹配时保留上次的金额并停止涉及余额的查询。
 
 | 名称 | 工具 | 方法 | 返回内容与范围 |
 | --- | --- | --- | --- |
-| `records` | 最近牌谱 | `fetchGameRecordList` | 前 30 场中的本人结算。按本人座位定位最终顺位，含场次、点数、段位分和牌谱 ID。缺少有效结算的记录计入 `excluded`。 |
+| `records` | 最近牌谱 | `fetchGameRecordList` | 前 30 场中的本人结算。按本人座位定位最终顺位，含场次、点数、段位分和牌谱 ID。巅峰赛另可返回赛季 `peak_season_id`、类别 `peak_category` 及本人结算前后 `origin_mr`、`final_mr`，零值省略。缺少有效结算的记录计入 `excluded`。 |
 | `stats` | 段位战绩 | `fetchAccountStatisticInfo` | 只传入登录回执中的本人编号。读取段位场全等级累计和月度表，分模式统计，不叠加各等级子表。 |
 | `favorites` | 收藏牌谱 | `fetchCollectedGameRecordList` | 牌谱 ID、起止时间及收藏上限。可搜索编号和复制，不保留私人备注。 |
 | `tasks` | 每日任务 | `fetchDailyTask` | 计数、达成、失败和领奖标记。已知任务附目标与铜币奖励，汇总达成且尚未领取的已知奖励。 |
@@ -73,12 +73,20 @@
 
 缓存覆盖 129 名雀士的 526 个装扮、32 件道具、2 种货币和 45 个礼物编号。相同图片只存一份，共 602 张。未收录的装扮不会用其他角色画像替代。任务图标、目录插图与界面装饰另行绘制。预览装扮只展示头像，不改变账号状态。CLI 的雀士结果只包含服务端返回的持有记录，查看完整图鉴不会把未拥有角色加进查询。
 
+## SDK 与定时操作
+
+登录、网关、版本检查、消息收发和协议解析由 SDK 负责。助手保留本机凭据存储、页面缓存、中文名称与价格表、定时计划和领取条件。升级协议时在 `go.mod` 锁定经过验证的 SDK 提交，运行 `go mod tidy` 并复查商店资源指纹。离线运行 `go test ./...` 可验证查询输出、缓存、领取条件和异常中止流程。
+
+`--status` 只查询余额与复活币。定时任务通过 SDK 单独授权 `gainReviveCoin`，开启自动购买时再授权 `buyFromZHP`，开启月卡顺领时再授权 `payMonthTicket`。每次写入前检查定时开关，处理成功后用同一连接查询 `fetchAccountInfo`、`fetchReviveCoinInfo` 和 `fetchGamingInfo`。核验失败或断线时停止，不重新登录或自动重发交易。
+
 ## 数据与来源
 
 验证成功后，邮箱和可重复用于登录的密码摘要保存在当前用户的 `majsoul-assistant` 配置目录。Windows 使用当前用户的 DPAPI，macOS 和 Linux 使用当前用户可读写的本地文件。请把 `desktop-login` 视同登录凭据，不要发送给他人或提交到仓库。
 
 登录和查询本人余额会更新本机账户摘要，含昵称、头像编号、余额、段位、登录时的对局状态和更新时间。复活币领取标记及其查询时间单独保存，只有核实领取状态后才更新。其他工具结果只存在当前窗口内，更换账户后清空。命令行不会返回邮箱、密码摘要、登录令牌或账户编号。牌谱编号仍可能关联个人对局，分享前请检查终端输出与剪贴板。
 
-协议字段对照了 [4.0.51 数据快照](https://github.com/4n3u/MajsoulData/blob/95c6efe53511baea8d2dbabcc2a7781759c7f45e/data/protocol/schema.json)和[社区协议定义](https://raw.githubusercontent.com/shinkuan/Akagi/v3/src/bridge/majsoul/proto/liqi.proto)。结算顺序与点数字段参考[牌谱字段说明](https://wikiwiki.jp/majsoul-api/%E7%89%8C%E8%AD%9C%E3%82%92%E8%AA%AD%E3%82%80%E3%81%AB%E3%82%83)。
+版本和协议字段按[官方 WebGL 客户端](https://game.maj-soul.com/1/index.html)的 `4.0.52` 包、`0.16.303` 资源核对。协议对照包括[上一版数据快照](https://github.com/4n3u/MajsoulData/blob/95c6efe53511baea8d2dbabcc2a7781759c7f45e/data/protocol/schema.json)和[社区协议定义](https://raw.githubusercontent.com/shinkuan/Akagi/v3/src/bridge/majsoul/proto/liqi.proto)。结算顺序与点数字段参考[牌谱字段说明](https://wikiwiki.jp/majsoul-api/%E7%89%8C%E8%AD%9C%E3%82%92%E8%AA%AD%E3%82%80%E3%81%AB%E3%82%83)。
 
-`internal/desktop/catalog/` 随程序内置[同一版本的公开配置表](https://github.com/4n3u/MajsoulData/tree/95c6efe53511baea8d2dbabcc2a7781759c7f45e/data/tables)中所需的显示信息，含物品、角色、成就、段位、房间、每日目标及商品。未收录的名称保留编号，版本更新后需重新核对。程序运行时不向上述资料站发送账户或查询信息。购买范围仅由独立的已核对商品清单决定。
+`internal/desktop/catalog/` 随程序内置[公开配置表](https://github.com/4n3u/MajsoulData/tree/95c6efe53511baea8d2dbabcc2a7781759c7f45e/data/tables)中所需的显示信息，含物品、角色、成就、段位、房间、每日目标及商品。未收录的名称保留编号。程序运行时不向上述资料站发送账户或查询信息。
+
+`4.0.52` 的杂货屋表已逐项核对 24 个商品编号、物品编号、币种、价格及限购量。允许购买的商品仍限 4、2、6、8，每件 15,000 铜币，每种限购 4 件。[官方 DXT 指纹](https://game.maj-soul.com/assetbundles/DXT/bundle_hash.txt)变化时，须先重新核对该表。寻觅商店是独立接口，桌面版未开放寻觅或寻觅商店购买。

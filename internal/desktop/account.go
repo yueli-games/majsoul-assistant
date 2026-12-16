@@ -1,0 +1,150 @@
+package desktop
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/yueli-games/majsoul-go"
+	"github.com/yueli-games/majsoul-go/catalog"
+)
+
+type Level struct {
+	ID    uint64 `json:"id"`
+	Score uint64 `json:"score"`
+}
+
+func (v Level) tier() int { return int(v.ID % 10000 / 100) }
+
+type Snapshot struct {
+	accountID        uint64
+	Nickname         string
+	AvatarID         uint64
+	Balance          int
+	Claimed, Playing bool
+	Rank             int
+	Four, Three      Level
+}
+
+func fromProfile(p majsoul.Profile, playing bool) Snapshot {
+	s := Snapshot{
+		accountID: uint64(p.AccountID), Nickname: p.Nickname, AvatarID: uint64(p.AvatarID),
+		Balance: int(p.Copper), Playing: playing,
+		Four:  Level{ID: uint64(p.FourPlayer.ID), Score: uint64(p.FourPlayer.Score)},
+		Three: Level{ID: uint64(p.ThreePlayer.ID), Score: uint64(p.ThreePlayer.Score)},
+	}
+	s.Rank = max(s.Four.tier(), s.Three.tier())
+	return s
+}
+
+// Game times are optional. Keep omitted values at zero in the CLI.
+func unixSeconds(v time.Time) uint64 {
+	if v.IsZero() {
+		return 0
+	}
+	return uint64(v.Unix())
+}
+
+var errOtherLogin = errors.New("游戏会话已在其他设备登录或退出。请先结束对局，再点刷新重新连接")
+
+func gameError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var rpc *majsoul.RPCError
+	switch {
+	case errors.As(err, &rpc):
+		return fmt.Errorf("%s 被服务器拒绝（%d）", rpc.Method, rpc.Code)
+	case errors.Is(err, majsoul.ErrSignedOut):
+		return errOtherLogin
+	case errors.Is(err, majsoul.ErrMaintenance):
+		return errors.New("雀魂维护中，请在维护结束后刷新")
+	case errors.Is(err, majsoul.ErrVersion):
+		return errors.New("官方客户端版本已变化，请更新助手")
+	case errors.Is(err, majsoul.ErrGateway):
+		return errors.New("无法连接雀魂官方网关，请检查网络后刷新")
+	case errors.Is(err, majsoul.ErrAccount):
+		return errors.New("无法核实当前账户，已断开连接")
+	case errors.Is(err, majsoul.ErrCredentials):
+		return errors.New("本机登录信息格式不正确，请重新验证账户")
+	case errors.Is(err, majsoul.ErrProtocol):
+		return errors.New("无法核实服务器返回的数据，请检查助手版本")
+	case errors.Is(err, majsoul.ErrActionDenied):
+		return errors.New("此操作未获授权")
+	case errors.Is(err, majsoul.ErrClosed), errors.Is(err, majsoul.ErrDisconnected):
+		return errors.New("与雀魂的连接已中断")
+	case errors.Is(err, context.DeadlineExceeded):
+		return errors.New("连接或请求超时")
+	case errors.Is(err, context.Canceled):
+		return errors.New("操作已取消")
+	}
+	return err
+}
+
+func (m Manager) gameCredentials() (majsoul.Credentials, error) {
+	raw, err := m.credential()
+	if err != nil {
+		return majsoul.Credentials{}, err
+	}
+	defer clear(raw)
+	cred, err := majsoul.ParseLoginRecord(raw)
+	return cred, gameError(err)
+}
+
+// The scheduler's check runs after the gateway handshake. A gateway error
+// does not consume the day's login attempt.
+func login(ctx context.Context, cred majsoul.Credentials, beforeLogin func() error) (*majsoul.Client, Snapshot, error) {
+	c, err := withGateway(ctx, func(ctx context.Context, cfg majsoul.Gateway) (*majsoul.Client, error) {
+		return majsoul.LoginWithOptions(ctx, cred, majsoul.LoginOptions{Gateway: &cfg, BeforeLogin: beforeLogin})
+	})
+	if err != nil {
+		return nil, Snapshot{}, loginFailure(ctx, err, renewGatewayConfig)
+	}
+	return c, fromProfile(c.InitialProfile(), c.PlayingAtLogin()), nil
+}
+
+// Version rejection is a completed login attempt. Only refresh public
+// configuration for a future attempt. Never repeat the submitted login.
+func loginFailure(ctx context.Context, err error, renew func(context.Context) (majsoul.Gateway, error)) error {
+	var rpc *majsoul.RPCError
+	if !errors.As(err, &rpc) || rpc.Method != catalog.Login || rpc.Code != 151 {
+		return gameError(err)
+	}
+	if _, refreshErr := renew(ctx); refreshErr != nil {
+		return fmt.Errorf("雀魂拒绝当前客户端版本（151），更新公开配置失败：%w", gameError(refreshErr))
+	}
+	return errors.New("雀魂拒绝当前客户端版本（151）。已刷新公开配置，未重复登录。若再次出现，请更新助手")
+}
+
+// Only account setup and rewards require a successful revive query.
+func sessionFirst(ctx context.Context, cred majsoul.Credentials, beforeLogin func() error) (*majsoul.Client, Snapshot, error) {
+	c, s, err := login(ctx, cred, beforeLogin)
+	if err != nil {
+		return nil, Snapshot{}, err
+	}
+	revive, err := c.ReviveCoin(ctx)
+	if err != nil {
+		c.Close()
+		return nil, Snapshot{}, gameError(err)
+	}
+	s.Claimed = revive.Claimed
+	return c, s, nil
+}
+
+type profileReader interface {
+	Profile(context.Context) (majsoul.Profile, error)
+}
+
+func fetchOwnAccount(ctx context.Context, c profileReader, previous Snapshot) (Snapshot, error) {
+	p, err := c.Profile(ctx)
+	if err != nil {
+		return Snapshot{}, gameError(err)
+	}
+	if previous.accountID == 0 || uint64(p.AccountID) != previous.accountID {
+		return Snapshot{}, errors.New("无法核实当前账户余额")
+	}
+	s := fromProfile(p, previous.Playing)
+	s.Claimed = previous.Claimed
+	return s, nil
+}

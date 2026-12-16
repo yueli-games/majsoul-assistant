@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/signal"
 	"time"
+
+	"github.com/yueli-games/majsoul-go"
 )
 
 func Run() {
@@ -59,22 +61,21 @@ func Run() {
 		warmGatewayConfig(ctx)
 		cold := time.Since(measured)
 		measured = time.Now()
-		c, e := connect(ctx, true, false)
+		_, e := withGateway(ctx, func(ctx context.Context, gateway majsoul.Gateway) (majsoul.Version, error) {
+			return gateway.Probe(ctx)
+		})
 		if e != nil {
-			log.Fatal(e)
+			log.Fatal(gameError(e))
 		}
-		c.close()
 		fmt.Printf("public_config_ms=%d warm_gateway_ms=%d (no account login)\n", cold.Milliseconds(), time.Since(measured).Milliseconds())
 		return
 	}
 	if arg == "--probe" {
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 		defer cancel()
-		c, e := connect(ctx, false, false)
-		if e != nil {
-			log.Fatal(e)
+		if _, e := majsoul.Probe(ctx); e != nil {
+			log.Fatal(gameError(e))
 		}
-		c.close()
 		fmt.Println("Go 客户端无账号握手通过")
 		return
 	}

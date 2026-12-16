@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/yueli-games/majsoul-go"
 )
 
 // Keys are shared by the desktop and the JSON CLI. A caller can choose tools,
@@ -73,11 +75,36 @@ func selectTools(list string) ([]toolSpec, error) {
 	return plan, nil
 }
 
+// A tool can only read the signed-in account. Neither actions nor arbitrary
+// service calls are available through this interface.
+type toolClient interface {
+	ticketReader
+	ReviveCoin(context.Context) (majsoul.ReviveCoin, error)
+	Records(context.Context, uint32, uint32) (majsoul.Records, error)
+	RankStats(context.Context) (majsoul.RankStats, error)
+	Favorites(context.Context) (majsoul.Favorites, error)
+	DailyTasks(context.Context) (majsoul.DailyTasks, error)
+	Bag(context.Context) ([]majsoul.Item, error)
+	Shop(context.Context) (majsoul.Shop, error)
+	Characters(context.Context) (majsoul.Characters, error)
+	Achievements(context.Context) (majsoul.Achievements, error)
+	Mailbox(context.Context) (majsoul.Mailbox, error)
+	Friends(context.Context) (majsoul.Friends, error)
+}
+
 type reader struct {
 	account    Snapshot
-	call       lobbyCall
+	client     toolClient
 	checkShop  func(context.Context) error
 	balanceErr error
+}
+
+func ids64(values []uint32) []uint64 {
+	var out []uint64
+	for _, v := range values {
+		out = append(out, uint64(v))
+	}
+	return out
 }
 
 type queryResult struct {
@@ -108,7 +135,7 @@ func (q *readSession) query(ctx context.Context, plan []toolSpec, automatic bool
 	var report *queryReport
 	needs := slices.ContainsFunc(plan, func(t toolSpec) bool { return needsBalance(t.Key) })
 	err := q.read(ctx, mode, needs, func(ctx context.Context, r *reader) {
-		report = r.collect(ctx, plan, func() bool { return q.client.broken }, func(v queryResult) {
+		report = r.collect(ctx, plan, func() bool { return q.client.Err() != nil }, func(v queryResult) {
 			if coins, ok := v.Data.(coinInfo); ok {
 				// A new revive reply does not renew the profile's age.
 				q.account.Claimed = coins.Claimed
@@ -139,7 +166,7 @@ func (r *reader) collect(ctx context.Context, plan []toolSpec, broken func() boo
 		default:
 			data, err := spec.read(ctx, r)
 			if err != nil {
-				result.Error = err.Error()
+				result.Error = gameError(err).Error()
 			} else {
 				result.Data = data
 			}
@@ -161,12 +188,12 @@ type coinInfo struct {
 }
 
 func readCoins(ctx context.Context, r *reader) (any, error) {
-	claimed, err := readRevive(ctx, r.call)
+	revive, err := r.client.ReviveCoin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	a := r.account
-	a.Claimed = claimed
+	a.Claimed = revive.Claimed
 	return a.coins(), nil
 }
 
@@ -208,9 +235,10 @@ type ticketInfo struct {
 }
 
 func readTicket(ctx context.Context, r *reader) (any, error) {
-	t, err := fetchMonthTicket(ctx, r.call)
+	t, now, err := fetchMonthTicket(ctx, r.client)
 	if err != nil {
 		return nil, err
 	}
-	return ticketInfo{Active: t.active(), Claimed: t.claimed(), Expires: t.expires, ServerTime: t.now}, nil
+	return ticketInfo{Active: t.ActiveAt(now), Claimed: t.ClaimedOn(now),
+		Expires: unixSeconds(t.ExpiresAt), ServerTime: unixSeconds(now)}, nil
 }

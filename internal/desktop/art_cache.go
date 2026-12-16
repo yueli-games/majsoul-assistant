@@ -31,7 +31,7 @@ type pictureSpec struct {
 const (
 	galleryOrigin = "https://files.riichi.moe/mjg/game%20resources%20and%20tools/Mahjong%20Soul/unity_raw/extracted/MyAssets/"
 	pictureLimit  = 2 << 20
-	copperPicture = copperID
+	copperPicture = 100002
 	jadePicture   = 100001
 )
 

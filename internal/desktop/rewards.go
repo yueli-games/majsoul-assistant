@@ -5,10 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"strings"
+	"time"
+
+	"github.com/yueli-games/majsoul-go"
+	"github.com/yueli-games/majsoul-go/catalog"
+	"github.com/yueli-games/majsoul-go/lobby"
+	"github.com/yueli-games/majsoul-go/lq"
 )
 
-const shopHash = "db7d7b835fdaffb53a1f456f41364312e81209b2"
+// Verified the DXT zhp_goods table for 4.0.52 / 0.16.303 against catalog/goods.json.
+const shopHash = "4138629d5ebc65ae90709085717ff3f8b3110571"
 const amount = 18000
 const price = 15000
 
@@ -25,78 +31,56 @@ type stock struct {
 }
 
 func verifyShop(ctx context.Context) error {
-	h, err := public(ctx, origin+"/assetbundles/DXT/bundle_hash.txt")
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	hash, err := majsoul.DXTBundleHash(ctx)
 	if err != nil {
-		return err
+		return gameError(err)
 	}
-	if strings.TrimSpace(string(h)) != shopHash {
+	if hash != shopHash {
 		return errors.New("商店配置有变化，无法核对价格和库存")
 	}
 	return nil
 }
 
-// The display catalog describes the entire shelf. Purchases remain restricted
-// to the separate ordered list of verified green gifts above.
-func shelfCounts(f Fields) (map[uint64]uint64, error) {
-	shop, err := f.nested(2)
-	if err != nil {
-		return nil, err
-	}
-	zhp, err := shop.nested(1)
-	if err != nil {
-		return nil, errors.New("未返回杂货屋")
-	}
-	ids, err := zhp.repeatedUint32(1)
-	if err != nil {
-		return nil, err
-	}
-	counts := map[uint64]uint64{}
-	err = zhp.each(2, func(row Fields) error {
-		if row.numbers(1, 2) != nil || row.num(1) == 0 {
-			return errors.New("库存表无法确认")
+// The SDK supplies the shelf and purchase counts. The assistant owns the
+// reviewed prices and limits used for display and for automatic purchases.
+func shelfCounts(shop majsoul.Shop) (map[uint64]int, error) {
+	shelf := make(map[uint64]int, len(shop.Goods))
+	for _, row := range shop.Goods {
+		id := uint64(row.ID)
+		meta, ok := shopGoods[id]
+		if !ok || uint64(row.Bought) > uint64(meta.Limit) {
+			return nil, errors.New("货架信息与已核对的配置不一致")
 		}
-		id := row.num(1)
-		if _, ok := counts[id]; ok {
-			return errors.New("库存表重复")
+		if _, exists := shelf[id]; exists {
+			return nil, errors.New("库存表重复")
 		}
-		counts[id] = row.num(2)
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	shelf := make(map[uint64]uint64, len(ids))
-	for _, id := range ids {
-		if id == 0 {
-			return nil, errors.New("货架编号无效")
-		}
-		shelf[id] = counts[id]
+		shelf[id] = int(row.Bought)
 	}
 	return shelf, nil
 }
 
-func stockList(f Fields) ([]stock, error) {
-	shelf, err := shelfCounts(f)
+func stockList(shop majsoul.Shop) ([]stock, error) {
+	shelf, err := shelfCounts(shop)
 	if err != nil {
 		return nil, err
 	}
 	var found []stock
 	for _, g := range gifts {
-		if count, ok := shelf[g.ID]; ok && count < 4 {
-			found = append(found, stock{g, 4 - int(count)})
+		count, ok := shelf[g.ID]
+		if !ok {
+			continue
+		}
+		meta := shopGoods[g.ID]
+		if meta.Price != price || meta.Limit != 4 {
+			return nil, errors.New("绿礼物价格或限购数量有变化，停止购买")
+		}
+		if count < meta.Limit {
+			found = append(found, stock{g, meta.Limit - count})
 		}
 	}
 	return found, nil
-}
-func chooseGift(f Fields) (gift, error) {
-	list, e := stockList(f)
-	if e != nil {
-		return gift{}, e
-	}
-	if len(list) == 0 {
-		return gift{}, errors.New("没有已核对的绿色礼物库存")
-	}
-	return list[0].Gift, nil
 }
 
 // Leave less than the price of a green gift before claiming.
@@ -142,56 +126,96 @@ func lowerBalance(start Snapshot, inventory func() ([]stock, error), buyOne func
 	}
 	return s, bought, nil
 }
-func executeRewards(ctx context.Context, cred []byte, claim, buy, month bool, beforeLogin, beforeWrite func() error, observe func(Snapshot)) (text string, err error) {
-	c, s, e := sessionFirst(ctx, cred, claim, beforeLogin)
-	if e != nil {
-		return "", e
+
+type rewardClient interface {
+	profileReader
+	ticketReader
+	ReviveCoin(context.Context) (majsoul.ReviveCoin, error)
+	Shop(context.Context) (majsoul.Shop, error)
+	Queries() lobby.Queries
+	Actions(...string) (lobby.Actions, error)
+}
+
+// Verify each write on the same connection. Never start a second login
+// to recover a lost receipt or to continue a partially completed purchase.
+func postWriteSnapshot(ctx context.Context, c rewardClient, previous Snapshot) (Snapshot, error) {
+	s, err := fetchOwnAccount(ctx, c, previous)
+	if err != nil {
+		return Snapshot{}, err
 	}
-	defer func() {
-		if c != nil {
-			c.close()
-		}
-	}()
-	if observe != nil {
-		observe(s)
+	revive, err := c.ReviveCoin(ctx)
+	if err != nil {
+		return Snapshot{}, gameError(err)
 	}
-	if !claim {
-		text := "未领取"
-		if s.Claimed {
-			text = "已领取"
-		}
-		return "余额 " + strconv.Itoa(s.Balance) + " 铜币 · 今天" + text, nil
+	state, err := c.Queries().Server.FetchGamingInfo(ctx)
+	if err != nil {
+		return Snapshot{}, gameError(err)
 	}
+	s.Claimed = revive.Claimed
+	s.Playing = state.GetGameInfo().GetGameUuid() != ""
+	return s, nil
+}
+
+func rewardStatus(s Snapshot) string {
+	state := "未领取"
+	if s.Claimed {
+		state = "已领取"
+	}
+	return "余额 " + strconv.Itoa(s.Balance) + " 铜币 · 今天" + state
+}
+
+type rewardPlan struct {
+	buy, month  bool
+	beforeWrite func() error
+	observe     func(Snapshot)
+	checkShop   func(context.Context) error
+}
+
+// Only the scheduler calls run. The status command returns before acquiring
+// an action handle, even when automatic purchases are enabled.
+func (p rewardPlan) run(ctx context.Context, c rewardClient, s Snapshot) (string, error) {
 	if s.Playing {
 		return "", errors.New("账号有未结束的对局，未操作")
 	}
-	if month {
-		monthText, paid, monthErr := claimMonthTicket(ctx, c.rpc, beforeWrite)
-		defer func() {
-			if text == "" {
-				text = monthText
-			} else if monthText != "" {
-				text = monthText + " · " + text
-			}
-			err = errors.Join(monthErr, err)
-		}()
-		// A write may have reached the server, or the socket may be unusable.
-		// Do not send any more writes on this run after an uncertain result.
-		if monthErr != nil {
-			return "", nil
+	permissions := []string{catalog.GainReviveCoin}
+	if p.buy {
+		permissions = append(permissions, catalog.BuyFromZHP)
+	}
+	if p.month {
+		permissions = append(permissions, catalog.PayMonthTicket)
+	}
+	actions, err := c.Actions(permissions...)
+	if err != nil {
+		return "", gameError(err)
+	}
+	var monthText string
+	if p.month {
+		var paid bool
+		monthText, paid, err = claimMonthTicket(ctx, c, actions.Rewards.PayMonthTicket, p.beforeWrite)
+		if err != nil {
+			return "", err
 		}
 		if paid {
-			// The ticket receipt reports jade, not the copper balance.
-			// Confirm the account before using its balance for a purchase.
-			fresh, err := fetchOwnAccount(ctx, c.rpc, s)
+			s, err = postWriteSnapshot(ctx, c, s)
 			if err != nil {
-				return "", fmt.Errorf("月卡已领，余额核对失败，停止后续操作：%w", err)
+				return monthText, fmt.Errorf("月卡已领，余额核对失败，停止后续操作：%w", err)
 			}
-			s = fresh
-			if observe != nil {
-				observe(s)
-			}
+			p.observe(s)
 		}
+	}
+	text, err := p.claimCoins(ctx, c, actions, s)
+	if monthText == "" {
+		return text, err
+	}
+	if text == "" {
+		return monthText, err
+	}
+	return monthText + " · " + text, err
+}
+
+func (p rewardPlan) claimCoins(ctx context.Context, c rewardClient, actions lobby.Actions, s Snapshot) (string, error) {
+	if s.Playing {
+		return "", errors.New("账号有未结束的对局，停止后续操作")
 	}
 	if s.Claimed {
 		return "复活币今天已领", nil
@@ -201,75 +225,64 @@ func executeRewards(ctx context.Context, cred []byte, claim, buy, month bool, be
 	}
 	before := s.Balance
 	name := ""
-	if !buy && before >= amount {
+	if !p.buy && before >= amount {
 		return "余额达到门槛，未启用购买绿礼物", nil
 	}
-	if plannedGifts(before, buy) > 0 {
-		if e := verifyShop(ctx); e != nil {
-			return "", fmt.Errorf("未购买：%w", e)
+	if plannedGifts(before, p.buy) > 0 {
+		if err := p.checkShop(ctx); err != nil {
+			return "", fmt.Errorf("未购买：%w", err)
 		}
-		var qty int
-		s, qty, e = lowerBalance(s, func() ([]stock, error) {
-			r, e := c.rpc(ctx, "Lobby.fetchShopInfo", nil)
-			if e != nil {
-				return nil, e
-			}
-			return stockList(r)
-		}, func(g gift) (Snapshot, error) {
-			if beforeWrite != nil {
-				if err := beforeWrite(); err != nil {
-					return Snapshot{}, err
-				}
-			}
-			if _, e = c.rpc(ctx, "Lobby.buyFromZHP", joinBytes(vv(1, g.ID), vv(2, 1))); e != nil {
-				return Snapshot{}, fmt.Errorf("购买结果未确认，不重发：%w", e)
-			}
-			c.close()
-			var next Snapshot
-			c, next, e = session(ctx, cred, true)
-			if e != nil {
-				return Snapshot{}, fmt.Errorf("买礼物后未能查账，不再操作：%w", e)
-			}
-			if next.accountID != s.accountID {
-				return Snapshot{}, errors.New("购买后核验账户不一致，停止")
-			}
-			if observe != nil {
-				observe(next)
-			}
-			return next, nil
-		})
-		if e != nil {
+		next, qty, err := p.buyGifts(ctx, c, actions.Inventory, s)
+		if err != nil {
 			if qty > 0 {
-				return "", fmt.Errorf("已核对买了 %d 件，未领取：%w", qty, e)
+				return "", fmt.Errorf("已核对买了 %d 件，未领取：%w", qty, err)
 			}
-			return "", e
+			return "", err
 		}
+		s = next
 		name = fmt.Sprintf("（先购买 %d 件绿礼物）", qty)
 	}
 	if s.Balance >= amount || s.Claimed || s.Playing || s.Rank != 4 {
 		return "", errors.New("当前状态不满足领取条件，未领取")
 	}
-	if beforeWrite != nil {
-		if err := beforeWrite(); err != nil {
-			return "", err
-		}
+	if err := p.beforeWrite(); err != nil {
+		return "", err
 	}
-	if _, e = c.rpc(ctx, "Lobby.gainReviveCoin", nil); e != nil {
-		return "", fmt.Errorf("领取未确认，不重发：%w", e)
+	if _, e := actions.Rewards.GainReviveCoin(ctx); e != nil {
+		return "", fmt.Errorf("领取未确认，不重发：%w", gameError(e))
 	}
-	c.close()
-	c, after, e := session(ctx, cred, false)
+	after, e := postWriteSnapshot(ctx, c, s)
 	if e != nil {
 		return "", fmt.Errorf("领取后未能查账，不重发：%w", e)
 	}
-	if after.accountID != s.accountID {
-		return "", errors.New("领取后核验账户不一致，不重发")
-	}
-	if observe != nil {
-		observe(after)
-	}
+	p.observe(after)
 	if !after.Claimed || after.Balance-s.Balance != amount {
 		return "", errors.New("领取后余额或状态不符，不重发")
 	}
 	return fmt.Sprintf("已领取 18,000 铜币%s，余额 %d → %d", name, before, after.Balance), nil
+}
+
+func (p rewardPlan) buyGifts(ctx context.Context, c rewardClient, inventory lobby.InventoryActions, s Snapshot) (Snapshot, int, error) {
+	stockNow := func() ([]stock, error) {
+		shop, err := c.Shop(ctx)
+		if err != nil {
+			return nil, gameError(err)
+		}
+		return stockList(shop)
+	}
+	buyOne := func(g gift) (Snapshot, error) {
+		if err := p.beforeWrite(); err != nil {
+			return Snapshot{}, err
+		}
+		if _, err := inventory.BuyFromZHP(ctx, &lq.ReqBuyFromZHP{GoodsId: uint32(g.ID), Count: 1}); err != nil {
+			return Snapshot{}, fmt.Errorf("购买结果未确认，不重发：%w", gameError(err))
+		}
+		next, err := postWriteSnapshot(ctx, c, s)
+		if err != nil {
+			return Snapshot{}, fmt.Errorf("买礼物后未能查账，不再操作：%w", err)
+		}
+		p.observe(next)
+		return next, nil
+	}
+	return lowerBalance(s, stockNow, buyOne)
 }

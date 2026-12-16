@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"slices"
+
+	"github.com/yueli-games/majsoul-go"
 )
 
 type modeStats struct {
@@ -29,68 +31,24 @@ func readStats(ctx context.Context, r *reader) (any, error) {
 	if r.account.accountID == 0 {
 		return nil, errors.New("未能确认本人的账号编号")
 	}
-	reply, err := r.call(ctx, "Lobby.fetchAccountStatisticInfo", vv(1, r.account.accountID))
+	stats, err := r.client.RankStats(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := rankStats{Total: []modeStats{}, Month: []modeStats{}}
-	if len(reply[3]) == 0 {
-		return out, nil
-	}
-	detail, err := reply.nested(3)
-	if err != nil {
-		return nil, err
-	}
-	if len(detail[2]) == 0 {
-		return out, nil
-	}
-	ranked, err := detail.nested(2)
-	if err != nil {
-		return nil, err
-	}
-	if err = ranked.numbers(3); err != nil {
-		return nil, err
-	}
-	out.MonthRefresh = ranked.num(3)
-	for i, dst := range []*[]modeStats{&out.Total, &out.Month} {
-		if len(ranked[i+1]) == 0 {
-			continue
-		}
-		period, err := ranked.nested(i + 1)
-		if err != nil {
-			return nil, err
-		}
-		if len(period[1]) == 0 {
-			continue
-		}
-		totals, err := period.nested(1)
-		if err != nil {
-			return nil, err
-		}
-		err = totals.each(1, func(f Fields) error {
-			if err := f.numbers(1, 2, 6, 9, 10, 12); err != nil {
-				return err
-			}
-			places, err := f.repeatedUint32(3)
-			if err != nil {
-				return err
-			}
-			row := modeStats{Mode: f.num(1), Games: f.num(2), Places: places, Rounds: f.num(6), Calls: f.num(9), Riichi: f.num(10), MaxRepeat: f.num(12)}
-			if row.Games == 0 {
-				return nil
-			}
-			if len(places) > 4 || row.Riichi > row.Rounds || row.Calls > row.Rounds {
-				return errors.New("段位场战绩数值超出范围")
-			}
-			*dst = append(*dst, row)
-			return nil
+	return rankStats{Total: displayModes(stats.Total), Month: displayModes(stats.Month),
+		MonthRefresh: unixSeconds(stats.MonthRefreshedAt)}, nil
+}
+
+func displayModes(rows []majsoul.ModeStats) []modeStats {
+	out := make([]modeStats, 0, len(rows))
+	for _, v := range rows {
+		out = append(out, modeStats{
+			Mode: uint64(v.Mode), Games: uint64(v.Games), Places: ids64(v.Places),
+			Rounds: uint64(v.Rounds), Calls: uint64(v.Calls), Riichi: uint64(v.Riichi), MaxRepeat: uint64(v.MaxRepeat),
 		})
-		if err != nil {
-			return nil, err
-		}
-		slices.SortFunc(*dst, func(a, b modeStats) int { return cmp.Compare(a.Mode, b.Mode) })
 	}
-	return out, nil
+	slices.SortFunc(out, func(a, b modeStats) int { return cmp.Compare(a.Mode, b.Mode) })
+	return out
 }
 
 type savedMatch struct {
@@ -105,23 +63,13 @@ type favoritesInfo struct {
 
 // The server also sends private remarks. They are deliberately never read.
 func readFavorites(ctx context.Context, r *reader) (any, error) {
-	reply, err := r.call(ctx, "Lobby.fetchCollectedGameRecordList", nil)
+	favorites, err := r.client.Favorites(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if err = reply.numbers(3); err != nil {
-		return nil, err
-	}
-	out := favoritesInfo{Records: []savedMatch{}, Limit: reply.num(3)}
-	err = reply.each(2, func(row Fields) error {
-		if len(row[1]) != 1 || !recordID.Match(row.buf(1)) || row.numbers(3, 4) != nil || row.num(4) != 0 && row.num(4) < row.num(3) {
-			return errors.New("收藏牌谱格式有变化")
-		}
-		out.Records = append(out.Records, savedMatch{UUID: string(row.buf(1)), Started: row.num(3), Ended: row.num(4)})
-		return nil
-	})
-	if err != nil {
-		return nil, err
+	out := favoritesInfo{Records: []savedMatch{}, Limit: uint64(favorites.Limit)}
+	for _, row := range favorites.Records {
+		out.Records = append(out.Records, savedMatch{UUID: row.UUID, Started: unixSeconds(row.StartedAt), Ended: unixSeconds(row.EndedAt)})
 	}
 	slices.SortStableFunc(out.Records, func(a, b savedMatch) int { return cmp.Compare(b.Started, a.Started) })
 	return out, nil

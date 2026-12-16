@@ -6,83 +6,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strings"
 	"sync"
 	"time"
+
+	"github.com/yueli-games/majsoul-go"
 )
 
-const origin = "https://game.maj-soul.com"
-const version = "0.16.299"
-const pkg = "4.0.51"
-
-var webVersion = regexp.MustCompile("^[0-9]+\\.[0-9]+\\.[0-9]+\\.w$")
-var pinnedPkg = regexp.MustCompile("productVersion\\s*:\\s*[\"']4\\.0\\.51[\"']")
-
-func trusted(raw, scheme string) (*url.URL, error) {
-	u, e := url.Parse(raw)
-	if e != nil || u.Scheme != scheme || u.User != nil || u.Fragment != "" || (u.Port() != "" && u.Port() != "443") || !(u.Hostname() == "maj-soul.com" || strings.HasSuffix(u.Hostname(), ".maj-soul.com")) {
-		return nil, errors.New("未识别的雀魂服务地址")
-	}
-	return u, nil
-}
-
-var web = &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-
-type publicHTTPError struct{ status int }
-
-func (e *publicHTTPError) Error() string {
-	return fmt.Sprintf("公开配置返回 HTTP %d", e.status)
-}
-
-func public(ctx context.Context, raw string) ([]byte, error) {
-	u, e := trusted(raw, "https")
-	if e != nil {
-		return nil, e
-	}
-	req, e := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if e != nil {
-		return nil, e
-	}
-	res, e := web.Do(req)
-	if e != nil {
-		return nil, fmt.Errorf("读取雀魂公开配置失败: %w", e)
-	}
-	defer res.Body.Close()
-	if res.StatusCode != 200 {
-		return nil, &publicHTTPError{status: res.StatusCode}
-	}
-	b, e := io.ReadAll(io.LimitReader(res.Body, (16<<20)+1))
-	if e != nil {
-		return nil, e
-	}
-	if len(b) > 16<<20 {
-		return nil, errors.New("公开配置太大")
-	}
-	return b, nil
-}
-func publicJSON(ctx context.Context, raw string, v any) error {
-	b, e := public(ctx, raw)
-	if e != nil {
-		return e
-	}
-	return json.Unmarshal(b, v)
-}
-
-type route struct {
-	ID            string
-	SSL           bool
-	State, Domain string
-}
-
-type gatewayConfig struct{ version, url string }
 type discoveryCache struct {
 	mu      sync.Mutex
-	value   gatewayConfig
+	value   majsoul.Gateway
 	expires time.Time
 	running chan struct{}
 }
@@ -102,38 +36,42 @@ func gatewayCacheFile() string {
 	}
 	return filepath.Join(root, "majsoul-assistant", "gateway-v1.json")
 }
-func readCachedGateway(path string, now time.Time) (gatewayConfig, bool) {
+
+func readCachedGateway(path string, now time.Time) (majsoul.Gateway, bool) {
 	if path == "" {
-		return gatewayConfig{}, false
+		return majsoul.Gateway{}, false
 	}
 	f, e := os.Open(path)
 	if e != nil {
-		return gatewayConfig{}, false
+		return majsoul.Gateway{}, false
 	}
 	defer f.Close()
 	b, e := io.ReadAll(io.LimitReader(f, 4097))
 	if e != nil || len(b) > 4096 {
-		return gatewayConfig{}, false
+		return majsoul.Gateway{}, false
 	}
 	var v storedGateway
-	if e = json.Unmarshal(b, &v); e != nil || v.Package != pkg || !webVersion.MatchString(v.Version) || v.Checked.After(now) || v.Checked.IsZero() {
-		return gatewayConfig{}, false
+	if e = json.Unmarshal(b, &v); e != nil || v.Checked.After(now) || v.Checked.IsZero() {
+		return majsoul.Gateway{}, false
 	}
-	if _, e = trusted(v.URL, "https"); e != nil {
-		return gatewayConfig{}, false
+	config := majsoul.Gateway{Web: v.Version, URL: v.URL, Package: v.Package}
+	if config.Validate() != nil {
+		return majsoul.Gateway{}, false
 	}
-	return gatewayConfig{version: v.Version, url: v.URL}, true
+	return config, true
 }
-func saveCachedGateway(path string, v gatewayConfig, now time.Time) {
+
+func saveCachedGateway(path string, v majsoul.Gateway, now time.Time) {
 	if path == "" {
 		return
 	}
 	if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {
 		return
 	}
-	_ = jsonSave(path, storedGateway{Version: v.version, URL: v.url, Package: pkg, Checked: now})
+	_ = jsonSave(path, storedGateway{Version: v.Web, URL: v.URL, Package: v.Package, Checked: now})
 }
-func publicConfigForLogin(ctx context.Context) (gatewayConfig, error) {
+
+func publicConfigForLogin(ctx context.Context) (majsoul.Gateway, error) {
 	file := gatewayCacheFile()
 	if v, ok := readCachedGateway(file, time.Now()); ok {
 		return v, nil
@@ -141,8 +79,8 @@ func publicConfigForLogin(ctx context.Context) (gatewayConfig, error) {
 	return downloadGatewayConfig(ctx)
 }
 
-func downloadGatewayConfig(ctx context.Context) (gatewayConfig, error) {
-	v, e := readGatewayConfig(ctx, true)
+func downloadGatewayConfig(ctx context.Context) (majsoul.Gateway, error) {
+	v, e := majsoul.DiscoverGateway(ctx)
 	if e == nil {
 		saveCachedGateway(gatewayCacheFile(), v, time.Now())
 	}
@@ -151,7 +89,7 @@ func downloadGatewayConfig(ctx context.Context) (gatewayConfig, error) {
 
 var versionedConfig discoveryCache
 
-func renewGatewayConfig(ctx context.Context) (gatewayConfig, error) {
+func renewGatewayConfig(ctx context.Context) (majsoul.Gateway, error) {
 	versionedConfig.clear()
 	if file := gatewayCacheFile(); file != "" {
 		_ = os.Remove(file)
@@ -159,7 +97,7 @@ func renewGatewayConfig(ctx context.Context) (gatewayConfig, error) {
 	return versionedConfig.get(ctx, downloadGatewayConfig)
 }
 
-func (c *discoveryCache) get(ctx context.Context, load func(context.Context) (gatewayConfig, error)) (gatewayConfig, error) {
+func (c *discoveryCache) get(ctx context.Context, load func(context.Context) (majsoul.Gateway, error)) (majsoul.Gateway, error) {
 	for {
 		c.mu.Lock()
 		if time.Now().Before(c.expires) {
@@ -172,7 +110,7 @@ func (c *discoveryCache) get(ctx context.Context, load func(context.Context) (ga
 			select {
 			case <-pending:
 			case <-ctx.Done():
-				return gatewayConfig{}, ctx.Err()
+				return majsoul.Gateway{}, ctx.Err()
 			}
 			continue
 		}
@@ -191,136 +129,39 @@ func (c *discoveryCache) get(ctx context.Context, load func(context.Context) (ga
 		return v, e
 	}
 }
+
 func (c *discoveryCache) clear() {
 	c.mu.Lock()
 	c.expires = time.Time{}
 	c.mu.Unlock()
 }
 
-func readGatewayConfig(ctx context.Context, checkPackage bool) (gatewayConfig, error) {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	pkgCheck := make(chan error, 1)
-	if checkPackage {
-		go func() {
-			b, e := public(ctx, origin+"/1/index.html")
-			if e == nil && !pinnedPkg.Match(b) {
-				e = errors.New("官方客户端版本已变化，未登录")
-			}
-			pkgCheck <- e
-		}()
-	}
-	var v struct{ Version string }
-	if e := publicJSON(ctx, origin+"/1/version.json", &v); e != nil {
-		return gatewayConfig{}, e
-	}
-	if !webVersion.MatchString(v.Version) {
-		return gatewayConfig{}, errors.New("未知网关版本")
-	}
-	var manifest struct {
-		Res map[string]struct{ Prefix string }
-	}
-	if e := publicJSON(ctx, origin+"/1/resversion"+v.Version+".json", &manifest); e != nil {
-		return gatewayConfig{}, e
-	}
-	pref := manifest.Res["config.json"].Prefix
-	if len(pref) < 2 || pref[0] != 'v' || !webVersion.MatchString(pref[1:]) {
-		return gatewayConfig{}, errors.New("未识别的配置版本")
-	}
-	var cfg struct {
-		IP []struct {
-			Name     string
-			Gateways []struct{ URL string }
-		}
-	}
-	if e := publicJSON(ctx, origin+"/1/"+pref+"/config.json", &cfg); e != nil {
-		return gatewayConfig{}, e
-	}
-	for _, group := range cfg.IP {
-		if group.Name != "player" || len(group.Gateways) == 0 {
-			continue
-		}
-		g, e := trusted(group.Gateways[0].URL, "https")
-		if e != nil {
-			return gatewayConfig{}, e
-		}
-		if checkPackage {
-			select {
-			case e = <-pkgCheck:
-				if e != nil {
-					return gatewayConfig{}, e
-				}
-			case <-ctx.Done():
-				return gatewayConfig{}, ctx.Err()
-			}
-		}
-		return gatewayConfig{version: v.Version, url: g.String()}, nil
-	}
-	return gatewayConfig{}, errors.New("未找到官方网关配置")
-}
-
 func warmGatewayConfig(ctx context.Context) {
 	_, _ = versionedConfig.get(ctx, publicConfigForLogin)
 }
-func findRoute(ctx context.Context, live bool) (route, error) {
-	var config gatewayConfig
-	var e error
-	if live {
-		config, e = versionedConfig.get(ctx, publicConfigForLogin)
-	} else {
-		config, e = readGatewayConfig(ctx, false)
+
+func withGateway[T any](ctx context.Context, use func(context.Context, majsoul.Gateway) (T, error)) (T, error) {
+	cfg, err := versionedConfig.get(ctx, publicConfigForLogin)
+	if err != nil {
+		var zero T
+		return zero, err
 	}
-	if e != nil {
-		return route{}, e
-	}
-	if !live {
-		return fetchRoute(ctx, config)
-	}
-	return routeWithRecovery(ctx, config, fetchRoute, renewGatewayConfig)
+	return routeWithRecovery(ctx, cfg, use, renewGatewayConfig)
 }
 
-// Only explicit endpoint retirement triggers a refresh before login.
-// Maintenance, timeouts, rate limits and other failures do not invalidate it.
-func routeWithRecovery(ctx context.Context, config gatewayConfig, fetch func(context.Context, gatewayConfig) (route, error), renew func(context.Context) (gatewayConfig, error)) (route, error) {
-	r, err := fetch(ctx, config)
-	var status *publicHTTPError
-	if !errors.As(err, &status) || (status.status != http.StatusNotFound && status.status != http.StatusGone) {
-		return r, err
+// This error is specific to the public route lookup before the handshake.
+// Neither rejected logins nor lost replies can cause a second login.
+func routeWithRecovery[T any](ctx context.Context, cfg majsoul.Gateway, use func(context.Context, majsoul.Gateway) (T, error), renew func(context.Context) (majsoul.Gateway, error)) (T, error) {
+	v, err := use(ctx, cfg)
+	if !errors.Is(err, majsoul.ErrRouteRetired) {
+		return v, err
 	}
-	updated, e := renew(ctx)
-	if e != nil {
-		return route{}, fmt.Errorf("线路已失效，更新公开配置失败：%w", e)
+	next, refreshErr := renew(ctx)
+	if refreshErr != nil {
+		return v, fmt.Errorf("线路已失效，更新公开配置失败：%w", gameError(refreshErr))
 	}
-	if updated == config {
-		return route{}, err
+	if next == cfg {
+		return v, err
 	}
-	return fetch(ctx, updated)
-}
-
-func fetchRoute(ctx context.Context, config gatewayConfig) (route, error) {
-	g, e := trusted(config.url, "https")
-	if e != nil {
-		return route{}, e
-	}
-	g.Path = "/api/clientgate/routes"
-	g.RawPath = ""
-	g.RawQuery = url.Values{"platform": {"Web"}, "version": {config.version}, "lang": {"chst"}}.Encode()
-	var answer struct {
-		Data struct {
-			Maintenance []json.RawMessage
-			Routes      []route
-		}
-	}
-	if e = publicJSON(ctx, g.String(), &answer); e != nil {
-		return route{}, e
-	}
-	if len(answer.Data.Maintenance) > 0 {
-		return route{}, errors.New("雀魂维护中，未登录")
-	}
-	for _, r := range answer.Data.Routes {
-		if r.SSL && r.ID != "" && (r.State == "normal" || r.State == "idle") {
-			return r, nil
-		}
-	}
-	return route{}, errors.New("没有可用的官方线路")
+	return use(ctx, next)
 }

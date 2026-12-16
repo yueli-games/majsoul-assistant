@@ -1,6 +1,10 @@
 package desktop
 
-import "time"
+import (
+	"time"
+
+	"github.com/yueli-games/majsoul-go"
+)
 
 // Cache hits never advance Checked. Use wall time so a sleeping laptop
 // cannot extend a result's life.
@@ -9,17 +13,13 @@ func freshAt(checked, now time.Time, lifetime time.Duration) bool {
 	return age >= 0 && age < lifetime
 }
 
-func sameRewardDay(checked, now time.Time) bool {
-	return rewardDay(uint64(checked.Unix())) == rewardDay(uint64(now.Unix()))
-}
-
 func currentReviveDay(checked, now time.Time) bool {
-	return !checked.IsZero() && sameRewardDay(checked, now) &&
+	return !checked.IsZero() && majsoul.SameGameDay(checked, now) &&
 		checked.Local().Format("2006-01-02") == now.Local().Format("2006-01-02")
 }
 
 func (t ticketInfo) current(checked, now time.Time) bool {
-	return sameRewardDay(checked, now) && (!t.Active || uint64(now.Unix()) < t.Expires)
+	return majsoul.SameGameDay(checked, now) && (!t.Active || uint64(now.Unix()) < t.Expires)
 }
 
 // Called on the window thread when dispatching an automatic read, including
@@ -38,7 +38,7 @@ func (d *desk) cached(spec toolSpec, now time.Time) bool {
 	case ticketInfo:
 		return data.current(r.Checked, now)
 	case taskInfo, shopInfo, characterInfo:
-		return sameRewardDay(r.Checked, now)
+		return majsoul.SameGameDay(r.Checked, now)
 	case mailSummary:
 		for _, item := range data.Pending {
 			if item.Expires > uint64(r.Checked.Unix()) && item.Expires <= uint64(now.Unix()) {

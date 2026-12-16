@@ -3,22 +3,25 @@ package desktop
 import (
 	"context"
 	"errors"
-	"github.com/egoist/mygo/ui"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/yueli-games/majsoul-go"
+	"github.com/yueli-games/majsoul-go/catalog"
 )
 
 func TestGatewayPublicCacheFreshnessAndFailure(t *testing.T) {
 	c := &discoveryCache{}
 	loads := 0
-	get := func(context.Context) (gatewayConfig, error) {
+	get := func(context.Context) (majsoul.Gateway, error) {
 		loads++
 		if loads == 1 {
-			return gatewayConfig{}, errors.New("offline")
+			return majsoul.Gateway{}, errors.New("offline")
 		}
-		return gatewayConfig{version: "v", url: "https://game.maj-soul.com"}, nil
+		return majsoul.Gateway{Web: "0.11.252.w", URL: "https://game.maj-soul.com", Package: catalog.PackageVersion}, nil
 	}
 	if _, e := c.get(context.Background(), get); e == nil {
 		t.Fatal("failed load must not be cached")

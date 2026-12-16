@@ -85,8 +85,8 @@
 
 登录和查询本人余额会更新本机账户摘要，含昵称、头像编号、余额、段位、登录时的对局状态和更新时间。复活币领取标记及其查询时间单独保存，只有核实领取状态后才更新。其他工具结果只存在当前窗口内，更换账户后清空。命令行不会返回邮箱、密码摘要、登录令牌或账户编号。牌谱编号仍可能关联个人对局，分享前请检查终端输出与剪贴板。
 
-版本和协议字段按[官方 WebGL 客户端](https://game.maj-soul.com/1/index.html)的 `4.0.52` 包、`0.16.303` 资源核对。协议对照包括[上一版数据快照](https://github.com/4n3u/MajsoulData/blob/95c6efe53511baea8d2dbabcc2a7781759c7f45e/data/protocol/schema.json)和[社区协议定义](https://raw.githubusercontent.com/shinkuan/Akagi/v3/src/bridge/majsoul/proto/liqi.proto)。结算顺序与点数字段参考[牌谱字段说明](https://wikiwiki.jp/majsoul-api/%E7%89%8C%E8%AD%9C%E3%82%92%E8%AA%AD%E3%82%80%E3%81%AB%E3%82%83)。
+版本和协议字段按[官方 WebGL 客户端](https://game.maj-soul.com/1/index.html)的 `4.0.52` 包、`0.16.304` 资源核对。协议对照包括[上一版数据快照](https://github.com/4n3u/MajsoulData/blob/95c6efe53511baea8d2dbabcc2a7781759c7f45e/data/protocol/schema.json)和[社区协议定义](https://raw.githubusercontent.com/shinkuan/Akagi/v3/src/bridge/majsoul/proto/liqi.proto)。结算顺序与点数字段参考[牌谱字段说明](https://wikiwiki.jp/majsoul-api/%E7%89%8C%E8%AD%9C%E3%82%92%E8%AA%AD%E3%82%80%E3%81%AB%E3%82%83)。
 
 `internal/desktop/catalog/` 随程序内置[公开配置表](https://github.com/4n3u/MajsoulData/tree/95c6efe53511baea8d2dbabcc2a7781759c7f45e/data/tables)中所需的显示信息，含物品、角色、成就、段位、房间、每日目标及商品。未收录的名称保留编号。程序运行时不向上述资料站发送账户或查询信息。
 
-`4.0.52` 的杂货屋表已逐项核对 24 个商品编号、物品编号、币种、价格及限购量。允许购买的商品仍限 4、2、6、8，每件 15,000 铜币，每种限购 4 件。[官方 DXT 指纹](https://game.maj-soul.com/assetbundles/DXT/bundle_hash.txt)变化时，须先重新核对该表。寻觅商店是独立接口，桌面版未开放寻觅或寻觅商店购买。
+`4.0.52` 资源 `0.16.304` 的杂货屋表已逐项核对 24 个商品编号、物品编号、币种、价格及限购量。购买仅限勾选的颜色。蓝色按商品编号 12、10、14、16、9、11、13、15 排序，每件 75,000 铜币，每种限购 2 件。绿色按 4、2、6、8、1、3、5、7 排序，每件 15,000 铜币，每种限购 4 件。两色同时开启时先蓝后绿，每款先买到库存或余额不足。命令行的 `auto_gift` 表示该商品属于支持的礼物，`verified_stock` 合计两色库存。窗口按已保存的颜色另行试算，`eligible_without_buying` 始终表示直接领取资格。[官方 DXT 指纹](https://game.maj-soul.com/assetbundles/DXT/bundle_hash.txt)变化时，须先重新核对该表。寻觅商店是独立接口，桌面版未开放寻觅或寻觅商店购买。

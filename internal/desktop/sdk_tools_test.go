@@ -140,7 +140,7 @@ func TestSDKToolBatch(t *testing.T) {
 	}
 	bag := results[keyBag].(bagInfo)
 	shop := results[keyShop].(shopInfo)
-	if bag.Items[0].ID != 303011 || bag.Items[1].Count != 2 || bag.Items[1].Name == "" || shop.Balance != coins.Balance || shop.VerifiedStock != 3 || shop.Goods[0].AutoGift || shop.Goods[1].Price != price {
+	if bag.Items[0].ID != 303011 || bag.Items[1].Count != 2 || bag.Items[1].Name == "" || shop.Balance != coins.Balance || shop.VerifiedStock != 7 || !shop.Goods[0].AutoGift || !shop.Goods[1].AutoGift || shop.Goods[1].Price != greenPrice {
 		t.Fatal(bag, shop)
 	}
 	roster := results[keyCharacters].(characterInfo)

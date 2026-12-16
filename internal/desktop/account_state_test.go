@@ -77,7 +77,7 @@ func TestAccountCardAndStopButton(t *testing.T) {
 	if x.HasText("停用定时") || x.HasText("样例昵称") {
 		t.Fatal("home status leaked into settings", x.Texts())
 	}
-	if s := claimLabel(AccountView{Claimed: true, Updated: time.Now().AddDate(0, 0, -1)}, time.Now()); s != "待刷新" {
+	if s := claimLabel(AccountView{Claimed: true, Updated: time.Now().AddDate(0, 0, -1)}, time.Now(), Settings{}, nil); s != "待刷新" {
 		t.Fatal(s)
 	}
 }

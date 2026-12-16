@@ -14,8 +14,8 @@ github.com/nfnt/resize v0.0.0-20180221191011-83c6a9932646 h1:zYyBkD/k9seD2A7fsi6
 github.com/nfnt/resize v0.0.0-20180221191011-83c6a9932646/go.mod h1:jpp1/29i3P1S/RLdc7JQKbRpFeM1dOBd8T9ki5s+AY8=
 github.com/tc-hib/winres v0.3.1 h1:CwRjEGrKdbi5CvZ4ID+iyVhgyfatxFoizjPhzez9Io4=
 github.com/tc-hib/winres v0.3.1/go.mod h1:C/JaNhH3KBvhNKVbvdlDWkbMDO9H4fKKDaN7/07SSuk=
-github.com/yueli-games/majsoul-go v0.0.0-20261216072051-b187d871b4f3 h1:PBgMpqhaubloxJ1KPcUlFY+djL2FgM6KdZDmE5nzYB4=
-github.com/yueli-games/majsoul-go v0.0.0-20261216072051-b187d871b4f3/go.mod h1:viGbfnfyCRS9q2ncfUd4W5VwjyK+SY8s9uq70adUw4U=
+github.com/yueli-games/majsoul-go v0.0.0-20261216113631-10a86863c1c1 h1:zwGZ1yR9vLxmSPvSzom0qQKnrPlk/E3QA1F4nBgeU2s=
+github.com/yueli-games/majsoul-go v0.0.0-20261216113631-10a86863c1c1/go.mod h1:viGbfnfyCRS9q2ncfUd4W5VwjyK+SY8s9uq70adUw4U=
 golang.org/x/image v0.46.0 h1:b1+oYj0Jbp6K5MDT4i4/eZpYlk3V8SJhhDKh6LBHAyQ=
 golang.org/x/image v0.46.0/go.mod h1:3B3W05VGVQyuXucLINLjXKrqISASfi4Xj+iCVkLMwew=
 golang.org/x/net v0.59.0 h1:5zfYln+w5XCxwrnMMJPufRgNoXEaGxl0wo5GqPXyues=

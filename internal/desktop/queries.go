@@ -185,6 +185,7 @@ type coinInfo struct {
 	Claimed               bool   `json:"claimed"`
 	EligibleWithoutBuying bool   `json:"eligible_without_buying"`
 	Status                string `json:"status"`
+	playing               bool
 }
 
 func readCoins(ctx context.Context, r *reader) (any, error) {
@@ -199,7 +200,7 @@ func readCoins(ctx context.Context, r *reader) (any, error) {
 
 func (a Snapshot) coins() coinInfo {
 	state := describeRevive(a.Claimed, a.Playing, a.Rank, a.Balance)
-	return coinInfo{Claimed: a.Claimed, Balance: a.Balance, Four: a.Four, Three: a.Three,
+	return coinInfo{Claimed: a.Claimed, playing: a.Playing, Balance: a.Balance, Four: a.Four, Three: a.Three,
 		Status: state.detail, EligibleWithoutBuying: state.eligible}
 }
 

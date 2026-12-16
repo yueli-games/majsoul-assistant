@@ -8,11 +8,11 @@ import (
 )
 
 type scheduleForm struct {
-	mode                 *ui.Signal[int]
-	start, end           *ui.Signal[string]
-	buy, catchUp, ticket *ui.Signal[bool]
-	saved                *ui.Signal[Settings]
-	message              *ui.Signal[string]
+	mode                          *ui.Signal[int]
+	start, end                    *ui.Signal[string]
+	buy, buyBlue, catchUp, ticket *ui.Signal[bool]
+	saved                         *ui.Signal[Settings]
+	message                       *ui.Signal[string]
 }
 
 func scheduleMode(v Settings) int {
@@ -24,7 +24,7 @@ func scheduleMode(v Settings) int {
 
 func newScheduleForm(v Settings) scheduleForm {
 	return scheduleForm{mode: ui.NewSignal(scheduleMode(v)), start: ui.NewSignal(v.Start), end: ui.NewSignal(v.End),
-		buy: ui.NewSignal(v.Buy), catchUp: ui.NewSignal(v.CatchUp), ticket: ui.NewSignal(v.MonthTicket),
+		buy: ui.NewSignal(v.Buy), buyBlue: ui.NewSignal(v.BuyBlue), catchUp: ui.NewSignal(v.CatchUp), ticket: ui.NewSignal(v.MonthTicket),
 		saved: ui.NewSignal(v), message: ui.NewSignal("")}
 }
 
@@ -37,6 +37,7 @@ func (f scheduleForm) sync(v Settings) {
 	f.start.Set(v.Start)
 	f.end.Set(v.End)
 	f.buy.Set(v.Buy)
+	f.buyBlue.Set(v.BuyBlue)
 	f.catchUp.Set(v.CatchUp)
 	f.ticket.Set(v.MonthTicket)
 	f.saved.Set(v)
@@ -48,12 +49,12 @@ func (f scheduleForm) value() Settings {
 	if f.mode.Get() == 1 {
 		mode = "random"
 	}
-	return Settings{Mode: mode, Start: f.start.Get(), End: f.end.Get(), Buy: f.buy.Get(), CatchUp: f.catchUp.Get(), MonthTicket: f.ticket.Get()}
+	return Settings{Mode: mode, Start: f.start.Get(), End: f.end.Get(), Buy: f.buy.Get(), BuyBlue: f.buyBlue.Get(), CatchUp: f.catchUp.Get(), MonthTicket: f.ticket.Get()}
 }
 func (f scheduleForm) dirty() bool {
 	a, b := f.value(), f.saved.Get()
 	return a.Mode != b.Mode || a.Start != b.Start || (a.Mode == "random" && a.End != b.End) ||
-		a.Buy != b.Buy || a.CatchUp != b.CatchUp || a.MonthTicket != b.MonthTicket
+		a.Buy != b.Buy || a.BuyBlue != b.BuyBlue || a.CatchUp != b.CatchUp || a.MonthTicket != b.MonthTicket
 }
 
 func (d *desk) saveSettings() {
@@ -177,9 +178,34 @@ func choices(selected *ui.Signal[int], labels ...string) {
 	})
 }
 
+func (d *desk) giftOption(l layout, on *ui.Signal[bool], label string, price int, tint s.Color) {
+	ui.Row().Style(fullRow(8), s.NoShrink(true)).Children(func() {
+		ui.Checkbox(on, label).Style(s.FontSize(15))
+		ui.Box().Style(flex())
+		if !l.narrow {
+			ui.Show(d.gallery.ready.Get, func() {
+				ui.Row().Style(s.Gap(5), s.Align(s.Center)).Children(func() {
+					for _, g := range gifts {
+						if g.Price == price {
+							size := l.height(24, 30)
+							ui.Box().Style(s.Width(size), s.Height(size)).Tooltip(items[g.Item].Name).Children(func() { d.gallery.icon(g.Item, size) })
+						}
+					}
+				})
+			})
+			ui.Box().Style(flex())
+		}
+		ui.Text(formatCoins(price)+" 铜币 / 件").Style(s.FontSize(14), s.FontWeight(s.Bold), s.TextColor(tint))
+	})
+}
+
 func (d *desk) preferences(l layout) {
 	f := d.form
-	scrollBody(l.height(7, 15), func() {
+	gap := l.height(7, 15)
+	if d.ctx.Size().Get().Height < 700 {
+		gap = min(gap, 8)
+	}
+	scrollBody(gap, func() {
 		subheading("领取时间")
 		choices(f.mode, "固定时间", "随机时段")
 		ui.Row().Style(fullRow(10)).Children(func() {
@@ -204,8 +230,9 @@ func (d *desk) preferences(l layout) {
 		subheading("领取内容")
 		ui.Checkbox(f.ticket, "顺便领月卡辉玉").Style(s.FontSize(15))
 		paragraph("仅领取已购开运御守的每日奖励，不购买或续费。")
-		ui.Checkbox(f.buy, "自动购买绿色礼物").Style(s.FontSize(15))
-		paragraph("每满 15,000 铜币先买一件，再领复活币。库存不足时不买。")
+		d.giftOption(l, f.buyBlue, "自动购买蓝色礼物", bluePrice, blue)
+		d.giftOption(l, f.buy, "自动购买绿色礼物", greenPrice, jade)
+		paragraph("只买勾选的颜色，先蓝后绿，同款买完再换。库存不足不买。")
 	})
 	divider()
 	ui.Row().Style(fullRow(8), s.NoShrink(true)).Children(func() {
@@ -239,7 +266,7 @@ func (d *desk) help(l layout) {
 		subheading("定时领取")
 		paragraph("在首页启用后，关闭窗口也能执行。电脑需开机、登录系统并联网。在「设置」里点「运行记录」查看结果。")
 		subheading("领币与礼物")
-		paragraph("目前仅适配最高段位为雀豪的账户。复活币需要余额低于 18,000 且今日尚未领取。启用购买时，先核对绿色礼物价格和库存，再计算可购数量。")
+		paragraph("最高段位为雀豪、今日未领且余额低于 18,000 铜币时可领。定时任务按勾选的颜色尽量购买，先蓝后绿，每种买完再换下一种。若库存不足或买完仍无法领取，就不花铜币。点首页「复活币」看试算。")
 		divider()
 		subheading("关于")
 		paragraph("雀魂助手由月离开发，是非官方工具。")

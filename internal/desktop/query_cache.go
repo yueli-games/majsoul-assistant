@@ -22,6 +22,20 @@ func (t ticketInfo) current(checked, now time.Time) bool {
 	return majsoul.SameGameDay(checked, now) && (!t.Active || uint64(now.Unix()) < t.Expires)
 }
 
+// A stale or unrelated shelf must not block a new balance estimate.
+// An empty verified shelf, on the other hand, really is out of stock.
+func (d *desk) currentShop(balance int, now time.Time) *shopInfo {
+	r := d.results[keyShop].Get()
+	if r == nil || r.Error != "" || !freshAt(r.Checked, now, profileLifetime) || !majsoul.SameGameDay(r.Checked, now) {
+		return nil
+	}
+	v, ok := r.Data.(shopInfo)
+	if !ok || v.Balance != balance {
+		return nil
+	}
+	return &v
+}
+
 // Called on the window thread when dispatching an automatic read, including
 // after a queued selection has waited for a different worker to finish.
 func (d *desk) cached(spec toolSpec, now time.Time) bool {

@@ -154,7 +154,8 @@ func (d *desk) homeStatus(l layout) {
 			if v := d.results[keyRevive].Get(); v != nil && v.Error != "" && v.Checked.After(d.account.Get().ReviveChecked) {
 				return "查询失败"
 			}
-			return claimLabel(d.account.Get(), d.clock.Get())
+			v, now := d.account.Get(), d.clock.Get()
+			return claimLabel(v, now, d.settings.Get(), d.currentShop(v.Balance, now))
 		}, func() { d.openTool(keyRevive) })
 		d.plaque(l, 1, jadeIcon, "月卡辉玉", d.monthLabel, func() { d.openTool(keyMonth) })
 		ui.DynamicOn(func() string {

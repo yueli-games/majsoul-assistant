@@ -597,12 +597,12 @@ func formatCoins(v int) string {
 	return digits
 }
 
-func claimLabel(v AccountView, now time.Time) string {
+func claimLabel(v AccountView, now time.Time, s Settings, shop *shopInfo) string {
 	if v.Updated.IsZero() {
 		return "待查询"
 	}
 	if !currentReviveDay(v.ReviveChecked, now) {
 		return "待刷新"
 	}
-	return describeRevive(v.Claimed, v.Playing, max(v.Four.tier(), v.Three.tier()), v.Balance).brief
+	return previewRevive(v.Claimed, v.Playing, max(v.Four.tier(), v.Three.tier()), v.Balance, s, shop).brief
 }

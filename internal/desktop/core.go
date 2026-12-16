@@ -22,11 +22,11 @@ import (
 )
 
 type Settings struct {
-	Mode, Start, End, Seed             string
-	Enabled, Buy, CatchUp, MonthTicket bool
-	CleanupPending                     bool
-	ChangedDate                        string
-	EarliestToday                      int
+	Mode, Start, End, Seed                      string
+	Enabled, Buy, BuyBlue, CatchUp, MonthTicket bool
+	CleanupPending                              bool
+	ChangedDate                                 string
+	EarliestToday                               int
 }
 type Day struct {
 	Date      string
@@ -618,7 +618,7 @@ func (m Manager) run(mode string) (text string, e error) {
 		return rewardStatus(account), nil
 	}
 	plan := rewardPlan{
-		buy: s.Buy, month: s.MonthTicket,
+		gifts: s.gifts(), month: s.MonthTicket,
 		beforeWrite: m.stillActive, observe: m.cacheAccount, checkShop: verifyShop,
 	}
 	return plan.run(ctx, c, account)

@@ -41,7 +41,8 @@ type shelfItem struct {
 type shopInfo struct {
 	Goods         []shelfItem `json:"goods"`
 	VerifiedStock int         `json:"verified_stock"`
-	Balance       int         `json:"balance"`
+	stock         []stock
+	Balance       int `json:"balance"`
 }
 
 func readShop(ctx context.Context, r *reader) (any, error) {
@@ -52,15 +53,14 @@ func readShop(ctx context.Context, r *reader) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	shelf, err := shelfCounts(shop)
+	shelf, available, err := checkedShelf(shop)
 	if err != nil {
 		return nil, err
 	}
-	out := shopInfo{Goods: []shelfItem{}, Balance: r.account.Balance}
-	for id, bought := range shelf {
+	out := shopInfo{Goods: []shelfItem{}, Balance: r.account.Balance, stock: available}
+	for id, left := range shelf {
 		meta := shopGoods[id]
-		auto := slices.ContainsFunc(gifts, func(g gift) bool { return g.ID == id })
-		left := meta.Limit - bought
+		auto := slices.ContainsFunc(gifts[:], func(g gift) bool { return g.ID == id })
 		if auto {
 			out.VerifiedStock += left
 		}

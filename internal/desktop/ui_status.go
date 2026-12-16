@@ -8,7 +8,11 @@ import (
 )
 
 func facts(l layout, icon int, summary string, values []stat, note string) {
-	scrollBody(13, func() {
+	gap := float32(13)
+	if len(values) > 4 {
+		gap = l.height(5, 10)
+	}
+	scrollBody(gap, func() {
 		ui.Row().Style(fullRow(14), s.Justify(s.Center), s.Padding(l.height(3, 16), 5)).Children(func() {
 			if summary == rewardClaimed {
 				claimedSeal(l)
@@ -27,13 +31,62 @@ func facts(l layout, icon int, summary string, values []stat, note string) {
 	})
 }
 
-func (d *desk) coinView(l layout, v coinInfo) {
-	values := []stat{{"铜币余额", formatCoins(v.Balance)}, {"四麻段位", levelLabel(v.Four)}, {"三麻段位", levelLabel(v.Three)}}
-	note := "仅雀豪且余额低于 18,000 时支持直接领取。"
-	if d.settings.Get().Buy {
-		note += "已启用自动购买，定时执行前会另行核对库存。"
+type revivePreview struct {
+	brief, detail, note string
+	plan                giftTotals
+}
+
+func previewRevive(claimed, playing bool, rank, balance int, s Settings, shop *shopInfo) revivePreview {
+	state := describeRevive(claimed, playing, rank, balance)
+	base := revivePreview{brief: state.brief, detail: state.detail, note: "最高段位为雀豪、今日未领且余额低于 18,000 铜币时可直接领取。"}
+	policy := s.gifts()
+	if claimed || playing || rank != 4 || !policy.enabled() {
+		return base
 	}
-	facts(l, coinIcon, v.Status, values, note)
+	var plan purchasePlan
+	var err error
+	if shop == nil {
+		plan, err = policy.estimate(balance)
+	} else {
+		plan, err = policy.plan(balance, shop.stock)
+	}
+	switch err {
+	case errBlueRemainder:
+		return revivePreview{brief: "需绿礼物", detail: "只买蓝色礼物无法领取", note: fmt.Sprintf("只买蓝色礼物仍会剩 %s 铜币，需低于 18,000 才能领。可在设置里勾选绿色礼物。", formatCoins(balance%bluePrice))}
+	case errGiftStock:
+		return revivePreview{brief: "库存不足", detail: "礼物库存不足", note: "已勾选的礼物不够，定时任务不会下单。可在杂货屋查看各款余量。"}
+	}
+	if plan.count() == 0 {
+		return base
+	}
+	note := "按当前货架试算。定时执行前会复查库存，库存不足不买。"
+	if shop == nil {
+		note = "按库存充足试算。可在「杂货屋」核对余量。"
+	}
+	label := fmt.Sprintf("先买%d件", plan.count())
+	if !s.Enabled {
+		note = "定时未启用。" + note
+		label = fmt.Sprintf("可买%d件", plan.count())
+	}
+	return revivePreview{brief: label, detail: "买礼物后可领复活币", note: note, plan: plan.giftTotals}
+}
+
+func (d *desk) coinView(l layout, v coinInfo) {
+	ui.DynamicOn(func() revivePreview {
+		return previewRevive(v.Claimed, v.playing, max(v.Four.tier(), v.Three.tier()), v.Balance, d.settings.Get(), d.currentShop(v.Balance, d.clock.Get()))
+	}, func(preview revivePreview) {
+		values := []stat{{"铜币余额", formatCoins(v.Balance)}}
+		if plan := preview.plan; plan.count() > 0 {
+			values = append(values,
+				stat{plan.summary(), "− " + formatCoins(v.Balance-plan.after)},
+				stat{"购买后余额", formatCoins(plan.after)},
+				stat{"领取后余额", formatCoins(plan.after + amount)},
+				stat{"段位", "四麻 " + levelLabel(v.Four) + "  ·  三麻 " + levelLabel(v.Three)})
+		} else {
+			values = append(values, stat{"四麻段位", levelLabel(v.Four)}, stat{"三麻段位", levelLabel(v.Three)})
+		}
+		facts(l, coinIcon, preview.detail, values, preview.note)
+	})
 }
 
 func (d *desk) ticketView(l layout, v ticketInfo) {

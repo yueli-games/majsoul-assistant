@@ -56,15 +56,27 @@ func (d *desk) shopView(l layout, v shopInfo) {
 		emptyTool(shopIcon, "货架暂无商品", "查询没有返回当前货架。")
 		return
 	}
-	stats(l, stat{"铜币", formatCoins(v.Balance)}, stat{"自动购买库存", fmt.Sprintf("%d 件", v.VerifiedStock)})
-	qty := plannedGifts(v.Balance, true)
-	msg := "余额不足 15,000 铜币"
-	if qty > v.VerifiedStock {
-		msg = fmt.Sprintf("按余额可买 %d 件绿色礼物，库存不足", qty)
-	} else if qty > 0 {
-		msg = fmt.Sprintf("可买 %d 件绿色礼物，共 %s 铜币", qty, formatCoins(qty*price))
+	blueLeft, greenLeft := 0, 0
+	for _, item := range v.stock {
+		if item.Gift.Price == bluePrice {
+			blueLeft += item.Left
+		} else {
+			greenLeft += item.Left
+		}
 	}
-	ui.Text("仅试算  ·  "+msg).Style(s.Width(s.Fill), s.TextAlign(s.Center), s.FontSize(l.width(13, 14, 15)), s.TextColor(soft))
+	stats(l, stat{"铜币", formatCoins(v.Balance)}, stat{"蓝礼物", fmt.Sprintf("%d 件", blueLeft)}, stat{"绿礼物", fmt.Sprintf("%d 件", greenLeft)})
+	policy := d.settings.Get().gifts()
+	plan, err := policy.plan(v.Balance, v.stock)
+	msg := "余额不足以购买已勾选的礼物"
+	switch {
+	case !policy.enabled():
+		msg = "可在设置中开启礼物购买"
+	case err != nil:
+		msg = err.Error()
+	case plan.count() > 0:
+		msg = fmt.Sprintf("%s  ·  花费 %s  ·  剩 %s", plan.summary(), formatCoins(v.Balance-plan.after), formatCoins(plan.after))
+	}
+	ui.Text("试算  ·  "+msg).Style(s.Width(s.Fill), s.TextAlign(s.Center), s.FontSize(l.width(13, 14, 15)), s.TextColor(soft))
 	indices := make([]int, len(v.Goods))
 	for i := range indices {
 		indices[i] = i
@@ -94,8 +106,10 @@ func (d *desk) shopView(l layout, v shopInfo) {
 					label, color = "售罄", peach
 				}
 				ui.Text(label).Style(s.FontSize(12), s.TextColor(color))
-				if x.AutoGift && x.Remaining > 0 {
-					ui.Text("支持自动购买").Style(s.FontSize(12), s.TextColor(jade))
+				for _, order := range plan.orders {
+					if order.Gift.ID == x.ID {
+						ui.Text(fmt.Sprintf("试算 ×%d", order.count)).Style(s.FontSize(12), s.TextColor(gold), s.FontWeight(s.Bold))
+					}
 				}
 			})
 		})
@@ -104,7 +118,7 @@ func (d *desk) shopView(l layout, v shopInfo) {
 
 // A gift family has green, blue and purple variants in the item catalog.
 // This only controls the illustration. Purchase eligibility comes from
-// the checked shelf and explicit allowlist in rewards.go.
+// the checked shelf and explicit allowlist in gifts.go.
 func giftKind(id uint64) int {
 	if (id >= 303011 && id <= 303083 || id >= 303112 && id <= 303183) && id%10 >= 1 && id%10 <= 3 && items[id].Category == 2 {
 		return int(id / 10 % 10)

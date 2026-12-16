@@ -60,12 +60,12 @@ func TestNativeConfig(t *testing.T) {
 }
 func TestVerifiedStock(t *testing.T) {
 	shop := majsoul.Shop{Goods: []majsoul.Good{{ID: 2}, {ID: 4, Bought: 4}, {ID: 6}}}
-	stock, err := stockList(shop)
+	_, stock, err := checkedShelf(shop)
 	if err != nil || len(stock) != 2 || stock[0].Gift.ID != 2 || stock[0].Left != 4 {
 		t.Fatal(stock, err)
 	}
 	for _, invalid := range []majsoul.Good{{ID: 2}, {ID: 8, Bought: 5}, {ID: 99999}} {
-		if _, err := stockList(majsoul.Shop{Goods: append(shop.Goods, invalid)}); err == nil {
+		if _, _, err := checkedShelf(majsoul.Shop{Goods: append(shop.Goods, invalid)}); err == nil {
 			t.Fatal("accepted invalid stock", invalid)
 		}
 	}

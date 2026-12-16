@@ -37,7 +37,7 @@ func TestAssistantKeepsFreshStateSeparate(t *testing.T) {
 		t.Fatalf("new root %q: %v", m.Dir, err)
 	}
 	s, err := m.settings()
-	if err != nil || s.Enabled || s.Buy || s.MonthTicket {
+	if err != nil || s.Enabled || s.Buy || s.BuyBlue || s.MonthTicket {
 		t.Fatalf("old settings inherited: %+v, %v", s, err)
 	}
 	if v, err := m.credential(); len(v) != 0 || err == nil {

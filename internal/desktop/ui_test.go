@@ -26,7 +26,7 @@ func TestRedesignedTabs(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	if !screen.HasText("登录授权") || screen.HasText("自动购买绿色礼物") {
+	if !screen.HasText("登录授权") || screen.HasText("自动购买礼物") {
 		t.Fatal(screen.Texts())
 	}
 	if screen.HasText("手动维护") || screen.HasText("立即领取") {
@@ -36,7 +36,7 @@ func TestRedesignedTabs(t *testing.T) {
 	if e := screen.Click("设置"); e != nil {
 		t.Fatal(e)
 	}
-	if !screen.HasText("领取时间") || !screen.HasText("自动购买绿色礼物") || screen.HasText("登录授权") {
+	if !screen.HasText("领取时间") || !screen.HasText("自动购买礼物") || screen.HasText("登录授权") {
 		t.Fatal(screen.Texts())
 	}
 	if _, ok := screen.Find("结束时间"); ok {

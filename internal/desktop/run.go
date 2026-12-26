@@ -73,10 +73,11 @@ func Run() {
 	if arg == "--probe" {
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 		defer cancel()
-		if _, e := majsoul.Probe(ctx); e != nil {
+		v, e := majsoul.Probe(ctx)
+		if e != nil {
 			log.Fatal(gameError(e))
 		}
-		fmt.Println("Go 客户端无账号握手通过")
+		fmt.Printf("Go 客户端无账号握手通过  WebGL %s  资源 %s\n", v.Package, v.Resource)
 		return
 	}
 	m, e := newManager()

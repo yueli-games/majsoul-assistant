@@ -137,7 +137,7 @@ func TestRandomStopsAtWindowAndPreservesChoiceOnPolicyEdit(t *testing.T) {
 		t.Fatal(n, err)
 	}
 	buy := changed
-	buy.Buy = true
+	buy.AutoBuyGifts = true
 	updated, err := replaceSettings(changed, buy, now.Add(2*time.Minute))
 	if err != nil {
 		t.Fatal(err)

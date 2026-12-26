@@ -2,14 +2,14 @@ package desktop
 
 import (
 	"errors"
-	"fmt"
 
 	"github.com/yueli-games/majsoul-go"
 )
 
 const (
-	greenPrice = 15000
-	bluePrice  = 75000
+	greenPrice     = 15000
+	bluePrice      = 75000
+	giftDailyLimit = 150000
 )
 
 type gift struct {
@@ -61,97 +61,45 @@ func checkedShelf(shop majsoul.Shop) (map[uint64]int, []stock, error) {
 	return left, available, nil
 }
 
-type giftPolicy struct{ green, blue bool }
-
-func (s Settings) gifts() giftPolicy {
-	return giftPolicy{green: s.Buy, blue: s.BuyBlue}
-}
-
-func (p giftPolicy) enabled() bool { return p.green || p.blue }
-func (p giftPolicy) canBuy(balance int) bool {
-	return p.green && balance >= greenPrice || p.blue && balance >= bluePrice
-}
-
-type giftOrder struct {
-	stock
-	count int
-}
-
-type purchasePlan struct {
-	orders []giftOrder
-	giftTotals
-}
-
-type giftTotals struct {
-	blue, green int
-	after       int
-}
-
-func (v giftTotals) count() int { return v.blue + v.green }
-
-func (v giftTotals) summary() string {
-	switch {
-	case v.blue > 0 && v.green > 0:
-		return fmt.Sprintf("蓝色 %d 件、绿色 %d 件", v.blue, v.green)
-	case v.blue > 0:
-		return fmt.Sprintf("蓝色礼物 %d 件", v.blue)
-	default:
-		return fmt.Sprintf("绿色礼物 %d 件", v.green)
-	}
-}
-
 var (
-	errBlueRemainder = errors.New("只买蓝色礼物无法把余额降到 18,000 以下，未购买")
-	errGiftStock     = errors.New("已启用的礼物库存不足，停止购买")
+	errGiftLimit = errors.New("今日剩余额度不够领复活币，未买礼物")
+	errGiftStock = errors.New("礼物库存不足，停止购买")
 )
 
-func (p giftPolicy) needsGreen(balance int) bool {
-	return p.blue && !p.green && balance%bluePrice >= amount
+// Blue costs exactly five green gifts. Spend whole units up to the smaller
+// of the wallet and today's allowance, but never start an unclaimable run.
+func giftSpend(balance, remaining int) (int, error) {
+	spend := min(balance, remaining) / greenPrice * greenPrice
+	if balance-spend >= amount {
+		return 0, errGiftLimit
+	}
+	return spend, nil
 }
 
-// The window and scheduler share this calculation. A real empty shelf is
-// never an estimate. Require a complete plan before spending even one coin.
-func (p giftPolicy) plan(balance int, available []stock) (purchasePlan, error) {
-	plan := purchasePlan{giftTotals: giftTotals{after: balance}}
-	if p.needsGreen(balance) {
-		return purchasePlan{}, errBlueRemainder
-	}
-	for _, item := range available {
-		g := item.Gift
-		if !(p.blue && g.Price == bluePrice || p.green && g.Price == greenPrice) {
-			continue
-		}
-		n := min(item.Left, plan.after/g.Price)
+// Prove the whole remaining order is in stock before returning its first
+// unit. checkedShelf orders blue before green, then by gift family.
+func nextGift(spend int, items []stock) (stock, error) {
+	var first stock
+	for _, item := range items {
+		n := min(item.Left, spend/item.Gift.Price)
 		if n <= 0 {
 			continue
 		}
-		plan.orders = append(plan.orders, giftOrder{item, n})
-		plan.after -= n * g.Price
-		if g.Price == bluePrice {
-			plan.blue += n
-		} else {
-			plan.green += n
+		if first.Left == 0 {
+			first = item
+		}
+		spend -= n * item.Gift.Price
+		if spend == 0 {
+			return first, nil
 		}
 	}
-	if p.canBuy(plan.after) {
-		return purchasePlan{}, errGiftStock
-	}
-	return plan, nil
+	return stock{}, errGiftStock
 }
 
-// The maximum shelf is for display only, before a current shelf is available.
-func (p giftPolicy) estimate(balance int) (purchasePlan, error) {
-	available := make([]stock, 0, len(gifts))
-	for _, g := range gifts {
-		available = append(available, stock{g, g.Limit})
-	}
-	return p.plan(balance, available)
-}
-
-func (p giftPolicy) lowerBalance(start Snapshot, inventory func() ([]stock, error), buyOne func(gift) (Snapshot, error)) (Snapshot, int, error) {
-	s, bought := start, 0
+func lowerBalance(s Snapshot, spend int, inventory func() ([]stock, error), buyOne func(gift, Snapshot) (Snapshot, error)) (Snapshot, int, error) {
+	bought := 0
 	var previous stock
-	for p.canBuy(s.Balance) {
+	for spend > 0 {
 		if s.Claimed || s.Playing || s.Rank != 4 {
 			return s, bought, errors.New("当前领取条件变化，不再购买")
 		}
@@ -159,26 +107,21 @@ func (p giftPolicy) lowerBalance(start Snapshot, inventory func() ([]stock, erro
 		if err != nil {
 			return s, bought, err
 		}
-		// A confirmed debit must also consume a unit on a subsequent shelf.
-		// A stale listing could otherwise cause repeated orders for a sold-out gift.
 		for _, row := range items {
 			if row.Gift.ID == previous.Gift.ID && row.Left >= previous.Left {
 				return s, bought, errors.New("购买后库存未减少，停止购买")
 			}
 		}
-		plan, err := p.plan(s.Balance, items)
+		previous, err = nextGift(spend, items)
 		if err != nil {
 			return s, bought, err
 		}
-		previous = plan.orders[0].stock
-		after, err := buyOne(previous.Gift)
+		after, err := buyOne(previous.Gift, s)
 		if err != nil {
 			return s, bought, err
-		}
-		if after.Balance != s.Balance-previous.Gift.Price {
-			return s, bought, errors.New("购买后余额与单件价格不符，停止")
 		}
 		bought++
+		spend -= previous.Gift.Price
 		s = after
 	}
 	return s, bought, nil

@@ -2,11 +2,13 @@ package desktop
 
 import (
 	"errors"
-	"github.com/egoist/mygo/ui"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestPauseDisablesBeforeUnregisterAndDoesNotInterruptActiveJob(t *testing.T) {
@@ -71,13 +73,67 @@ func TestAccountCardAndStopButton(t *testing.T) {
 	if _, ok := x.Find("停用定时"); !ok {
 		t.Fatal("active schedule cannot be paused", x.Texts())
 	}
+	if _, ok := x.Find("立即执行"); !ok {
+		t.Fatal("missing manual execution")
+	}
 	if e := x.Click("下次执行"); e != nil {
 		t.Fatal(e)
 	}
 	if x.HasText("停用定时") || x.HasText("样例昵称") {
 		t.Fatal("home status leaked into settings", x.Texts())
 	}
-	if s := claimLabel(AccountView{Claimed: true, Updated: time.Now().AddDate(0, 0, -1)}, time.Now(), Settings{}, nil); s != "待刷新" {
+	if s := claimLabel(AccountView{Claimed: true, Updated: time.Now().AddDate(0, 0, -1)}, time.Now()); s != "待刷新" {
 		t.Fatal(s)
+	}
+}
+
+func TestManualRunRequiresUnchangedAccountAndSettings(t *testing.T) {
+	m := Manager{t.TempDir()}
+	login := filepath.Join(m.Dir, "desktop-login")
+	if err := atomic(login, []byte("test fixture")); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(login)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := m.settings()
+	if err != nil || s.Enabled || m.checkManual(s, info) != nil {
+		t.Fatal("manual run should be allowed without a schedule", err)
+	}
+	day := Day{Date: time.Now().Format("2006-01-02"), Attempted: true, Probes: maxDailyProbes}
+	path := filepath.Join(m.Dir, "desktop-day.json")
+	if err := jsonSave(path, day); err != nil {
+		t.Fatal(err)
+	}
+	q := readSession{m: m}
+	unlock, err := m.acquire()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = q.runNow(t.Context(), s, info, 42)
+	unlock()
+	if err == nil || q.blocked != nil {
+		t.Fatal("did not respect active task")
+	}
+	s.AutoBuyGifts = true
+	if err := m.checkManual(s, info); err == nil {
+		t.Fatal("accepted unsaved settings")
+	}
+	if err := m.save(s); err != nil {
+		t.Fatal(err)
+	}
+	s, err = m.settings()
+	if err != nil || !s.AutoBuyGifts || m.checkManual(s, info) != nil {
+		t.Fatal("saved manual option not applied", err)
+	}
+	if err := atomic(login, []byte("new test fixture")); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.checkManual(s, info); err == nil {
+		t.Fatal("accepted a changed login")
+	}
+	if got, err := readJSON(path, Day{}); err != nil || got != day {
+		t.Fatal("manual check changed the schedule", got, err)
 	}
 }

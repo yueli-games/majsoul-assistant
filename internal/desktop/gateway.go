@@ -23,10 +23,10 @@ type discoveryCache struct {
 
 const configFreshness = 5 * time.Minute
 
-// The persistent cache contains only a public version and HTTPS gateway.
+// Only public routing and WebGL metadata. No write approvals or account data.
 type storedGateway struct {
-	Version, URL, Package string
-	Checked               time.Time
+	Version, URL, Package, Resource, BundleHash string
+	Checked                                     time.Time
 }
 
 func gatewayCacheFile() string {
@@ -34,7 +34,7 @@ func gatewayCacheFile() string {
 	if e != nil {
 		return ""
 	}
-	return filepath.Join(root, "majsoul-assistant", "gateway-v1.json")
+	return filepath.Join(root, "majsoul-assistant", "gateway-v2.json")
 }
 
 func readCachedGateway(path string, now time.Time) (majsoul.Gateway, bool) {
@@ -54,7 +54,7 @@ func readCachedGateway(path string, now time.Time) (majsoul.Gateway, bool) {
 	if e = json.Unmarshal(b, &v); e != nil || v.Checked.After(now) || v.Checked.IsZero() {
 		return majsoul.Gateway{}, false
 	}
-	config := majsoul.Gateway{Web: v.Version, URL: v.URL, Package: v.Package}
+	config := majsoul.Gateway{Web: v.Version, URL: v.URL, Package: v.Package, Resource: v.Resource, BundleHash: v.BundleHash}
 	if config.Validate() != nil {
 		return majsoul.Gateway{}, false
 	}
@@ -68,13 +68,17 @@ func saveCachedGateway(path string, v majsoul.Gateway, now time.Time) {
 	if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {
 		return
 	}
-	_ = jsonSave(path, storedGateway{Version: v.Web, URL: v.URL, Package: v.Package, Checked: now})
+	_ = jsonSave(path, storedGateway{Version: v.Web, URL: v.URL, Package: v.Package, Resource: v.Resource, BundleHash: v.BundleHash, Checked: now})
 }
 
 func publicConfigForLogin(ctx context.Context) (majsoul.Gateway, error) {
 	file := gatewayCacheFile()
 	if v, ok := readCachedGateway(file, time.Now()); ok {
-		return v, nil
+		next, err := v.RefreshPackage(ctx)
+		if err == nil && next != v {
+			saveCachedGateway(file, next, time.Now())
+		}
+		return next, err
 	}
 	return downloadGatewayConfig(ctx)
 }
@@ -88,6 +92,22 @@ func downloadGatewayConfig(ctx context.Context) (majsoul.Gateway, error) {
 }
 
 var versionedConfig discoveryCache
+
+// Save the configuration actually used by a login if the SDK discovered a
+// rollout after the desktop cache had already been populated.
+func (c *discoveryCache) replace(old, next majsoul.Gateway) {
+	if old == next {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.value != old || c.running != nil {
+		return
+	}
+	c.value = next
+	c.expires = time.Now().Add(configFreshness)
+	saveCachedGateway(gatewayCacheFile(), next, time.Now())
+}
 
 func renewGatewayConfig(ctx context.Context) (majsoul.Gateway, error) {
 	versionedConfig.clear()

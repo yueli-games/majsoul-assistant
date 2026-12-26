@@ -32,6 +32,7 @@ GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/majsoul-assi
 lin=$!
 wait "$mac"; wait "$win"; wait "$lin"
 mac_contents="dist/雀魂助手.app/Contents"
+cp packaging/licenses/lz4.txt "$mac_contents/Resources/lz4.txt"
 if [ -n "$local_brand" ]; then
   mv -f "$mac_contents/Resources/MajsoulAssistant.icns" "$mac_contents/Resources/LocalIcon.icns"
   sed 's/MajsoulAssistant\.icns/LocalIcon.icns/; s@<string>2</string>@<string>3</string>@' packaging/macos/Info.plist > "$mac_contents/Info.plist"

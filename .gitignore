@@ -12,3 +12,5 @@
 /.local-brand/
 /release/
 /.task/
+/go.work
+/go.work.sum

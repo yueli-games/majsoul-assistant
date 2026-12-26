@@ -28,15 +28,16 @@ test -s "$app/Contents/Resources/LocalIcon.icns"
 cp dist/majsoul-assistant-windows-amd64.exe "$stage/windows/majsoul-assistant.exe"
 install -m 755 dist/majsoul-assistant-linux-amd64 "$stage/linux/majsoul-assistant"
 for platform in windows linux macos; do
+  cp packaging/licenses/lz4.txt "$stage/$platform/"
   cp LICENSE README.md packaging/brand/NOTICE.md "$stage/$platform/"
   mkdir -p "$stage/$platform/packaging/brand" "$stage/$platform/docs/screenshots"
   cp packaging/brand/{ichihime.png,NOTICE.md} "$stage/$platform/packaging/brand/"
   cp docs/{tools.md,behavior.md} "$stage/$platform/docs/"
-  cp docs/screenshots/{home.png,tools.png,records.png} "$stage/$platform/docs/screenshots/"
+  cp docs/screenshots/{home-v03.jpg,fixed-v03.jpg} "$stage/$platform/docs/screenshots/"
 done
 ditto -c -k "$stage/macos" "$stage/$prefix-macos-arm64.zip"
 ditto -c -k "$stage/windows" "$stage/$prefix-windows-amd64.zip"
-COPYFILE_DISABLE=1 tar -czf "$stage/$prefix-linux-amd64.tar.gz" -C "$stage/linux" majsoul-assistant LICENSE README.md NOTICE.md packaging docs
+COPYFILE_DISABLE=1 tar -czf "$stage/$prefix-linux-amd64.tar.gz" -C "$stage/linux" majsoul-assistant LICENSE README.md NOTICE.md lz4.txt packaging docs
 (
   cd "$stage"
   shasum -a 256 "$prefix-macos-arm64.zip" "$prefix-windows-amd64.zip" "$prefix-linux-amd64.tar.gz" > SHA256SUMS.txt
@@ -54,9 +55,10 @@ for platform in mac win linux; do
   test -s "$stage/check-$platform/packaging/brand/NOTICE.md"
   test -s "$stage/check-$platform/docs/tools.md"
   test -s "$stage/check-$platform/docs/behavior.md"
-  test -s "$stage/check-$platform/docs/screenshots/home.png"
-  test -s "$stage/check-$platform/docs/screenshots/tools.png"
-  test -s "$stage/check-$platform/docs/screenshots/records.png"
+  test -s "$stage/check-$platform/docs/screenshots/home-v03.jpg"
+  test -s "$stage/check-$platform/docs/screenshots/fixed-v03.jpg"
+  cmp README.md "$stage/check-$platform/README.md"
+  cmp packaging/licenses/lz4.txt "$stage/check-$platform/lz4.txt"
 done
 minimum="$(plutil -extract LSMinimumSystemVersion raw "$stage/check-mac/雀魂助手.app/Contents/Info.plist")"
 minos="$(vtool -show-build "$stage/check-mac/雀魂助手.app/Contents/MacOS/MajsoulAssistant" | awk '$1 == "minos" { print $2 }')"

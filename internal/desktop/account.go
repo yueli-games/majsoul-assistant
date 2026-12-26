@@ -61,7 +61,11 @@ func gameError(err error) error {
 	case errors.Is(err, majsoul.ErrMaintenance):
 		return errors.New("雀魂维护中，请在维护结束后刷新")
 	case errors.Is(err, majsoul.ErrVersion):
-		return errors.New("官方客户端版本已变化，请更新助手")
+		return errors.New("无法确认雀魂版本，请稍后刷新。若仍失败，请更新助手")
+	case errors.Is(err, majsoul.ErrWriteVersion):
+		return errors.New("游戏协议有变化，已暂停领取和购买，请更新助手")
+	case errors.Is(err, majsoul.ErrShop):
+		return errors.New("无法核对商品，已暂停购买，请更新助手")
 	case errors.Is(err, majsoul.ErrGateway):
 		return errors.New("无法连接雀魂官方网关，请检查网络后刷新")
 	case errors.Is(err, majsoul.ErrAccount):
@@ -96,7 +100,11 @@ func (m Manager) gameCredentials() (majsoul.Credentials, error) {
 // does not consume the day's login attempt.
 func login(ctx context.Context, cred majsoul.Credentials, beforeLogin func() error) (*majsoul.Client, Snapshot, error) {
 	c, err := withGateway(ctx, func(ctx context.Context, cfg majsoul.Gateway) (*majsoul.Client, error) {
-		return majsoul.LoginWithOptions(ctx, cred, majsoul.LoginOptions{Gateway: &cfg, BeforeLogin: beforeLogin})
+		client, e := majsoul.LoginWithOptions(ctx, cred, majsoul.LoginOptions{Gateway: &cfg, BeforeLogin: beforeLogin})
+		if e == nil {
+			versionedConfig.replace(cfg, client.Gateway())
+		}
+		return client, e
 	})
 	if err != nil {
 		return nil, Snapshot{}, loginFailure(ctx, err, renewGatewayConfig)

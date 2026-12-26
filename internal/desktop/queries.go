@@ -222,9 +222,9 @@ func describeRevive(claimed, playing bool, rank, balance int) reviveStatus {
 	case rank != 4:
 		return reviveStatus{brief: "段位不符", detail: "当前段位不支持自动领取"}
 	case balance >= amount:
-		return reviveStatus{brief: "余额偏高", detail: fmt.Sprintf("还需减少 %s 铜币", formatCoins(balance-amount+1))}
+		return reviveStatus{brief: "待领", detail: fmt.Sprintf("还需减少 %s 铜币", formatCoins(balance-amount+1))}
 	default:
-		return reviveStatus{brief: "符合条件", detail: "可直接领取", eligible: true}
+		return reviveStatus{brief: "待领", detail: "可直接领取", eligible: true}
 	}
 }
 
@@ -240,6 +240,10 @@ func readTicket(ctx context.Context, r *reader) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	return ticketStatus(t, now), nil
+}
+
+func ticketStatus(t majsoul.MonthTicket, now time.Time) ticketInfo {
 	return ticketInfo{Active: t.ActiveAt(now), Claimed: t.ClaimedOn(now),
-		Expires: unixSeconds(t.ExpiresAt), ServerTime: unixSeconds(now)}, nil
+		Expires: unixSeconds(t.ExpiresAt), ServerTime: unixSeconds(now)}
 }

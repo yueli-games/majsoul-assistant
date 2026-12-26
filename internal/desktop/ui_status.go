@@ -31,83 +31,51 @@ func facts(l layout, icon int, summary string, values []stat, note string) {
 	})
 }
 
-type revivePreview struct {
-	brief, detail, note string
-	plan                giftTotals
-}
-
-func previewRevive(claimed, playing bool, rank, balance int, s Settings, shop *shopInfo) revivePreview {
-	state := describeRevive(claimed, playing, rank, balance)
-	base := revivePreview{brief: state.brief, detail: state.detail, note: "最高段位为雀豪、今日未领且余额低于 18,000 铜币时可直接领取。"}
-	policy := s.gifts()
-	if claimed || playing || rank != 4 || !policy.enabled() {
-		return base
-	}
-	var plan purchasePlan
-	var err error
-	if shop == nil {
-		plan, err = policy.estimate(balance)
-	} else {
-		plan, err = policy.plan(balance, shop.stock)
-	}
-	switch err {
-	case errBlueRemainder:
-		return revivePreview{brief: "需绿礼物", detail: "只买蓝色礼物无法领取", note: fmt.Sprintf("只买蓝色礼物仍会剩 %s 铜币，需低于 18,000 才能领。可在设置里勾选绿色礼物。", formatCoins(balance%bluePrice))}
-	case errGiftStock:
-		return revivePreview{brief: "库存不足", detail: "礼物库存不足", note: "已勾选的礼物不够，定时任务不会下单。可在杂货屋查看各款余量。"}
-	}
-	if plan.count() == 0 {
-		return base
-	}
-	note := "按当前货架试算。定时执行前会复查库存，库存不足不买。"
-	if shop == nil {
-		note = "按库存充足试算。可在「杂货屋」核对余量。"
-	}
-	label := fmt.Sprintf("先买%d件", plan.count())
-	if !s.Enabled {
-		note = "定时未启用。" + note
-		label = fmt.Sprintf("可买%d件", plan.count())
-	}
-	return revivePreview{brief: label, detail: "买礼物后可领复活币", note: note, plan: plan.giftTotals}
-}
-
 func (d *desk) coinView(l layout, v coinInfo) {
-	ui.DynamicOn(func() revivePreview {
-		return previewRevive(v.Claimed, v.playing, max(v.Four.tier(), v.Three.tier()), v.Balance, d.settings.Get(), d.currentShop(v.Balance, d.clock.Get()))
-	}, func(preview revivePreview) {
-		values := []stat{{"铜币余额", formatCoins(v.Balance)}}
-		if plan := preview.plan; plan.count() > 0 {
-			values = append(values,
-				stat{plan.summary(), "− " + formatCoins(v.Balance-plan.after)},
-				stat{"购买后余额", formatCoins(plan.after)},
-				stat{"领取后余额", formatCoins(plan.after + amount)},
-				stat{"段位", "四麻 " + levelLabel(v.Four) + "  ·  三麻 " + levelLabel(v.Three)})
+	state := describeRevive(v.Claimed, v.playing, max(v.Four.tier(), v.Three.tier()), v.Balance)
+	title := state.detail
+	note := "最高段位为雀豪、今天未领且铜币少于 18,000 时可以直接领取。"
+	if !v.Claimed && !v.playing && max(v.Four.tier(), v.Three.tier()) == 4 {
+		if d.settings.Get().AutoBuyGifts {
+			title = "今日待领"
+			note = "回首页点「立即执行」。助手会先买礼物再领复活币，手动和定时每天合计最多花 " + formatCoins(giftDailyLimit) + " 铜币。"
+		} else if !state.eligible {
+			note = "余额低于 18,000 铜币才能领取。可在设置中开启自动购买礼物。"
 		} else {
-			values = append(values, stat{"四麻段位", levelLabel(v.Four)}, stat{"三麻段位", levelLabel(v.Three)})
+			note = "回首页点「立即执行」领取复活币。"
 		}
-		facts(l, coinIcon, preview.detail, values, preview.note)
-	})
+	}
+	values := []stat{{"铜币余额", formatCoins(v.Balance)}, {"四麻段位", levelLabel(v.Four)}, {"三麻段位", levelLabel(v.Three)}}
+	facts(l, coinIcon, title, values, note)
+}
+
+func (v ticketInfo) label() string {
+	switch {
+	case !v.Active && v.Expires != 0:
+		return "已到期"
+	case !v.Active:
+		return "无月卡"
+	case v.Claimed:
+		return rewardClaimed
+	default:
+		return "待领"
+	}
 }
 
 func (d *desk) ticketView(l layout, v ticketInfo) {
-	state := "无有效月卡"
-	if v.Active && v.Claimed {
-		state = rewardClaimed
-	} else if v.Active {
-		state = "今日待领"
-	}
 	pref := "关闭"
-	settings := d.settings.Get()
-	if settings.MonthTicket && settings.Enabled {
+	if d.settings.Get().MonthTicket {
 		pref = "开启"
-	} else if settings.MonthTicket {
-		pref = "定时未启用"
 	}
-	values := []stat{{"定时顺领", pref}}
+	values := []stat{{"顺领月卡", pref}}
 	if v.Expires != 0 {
 		values = append(values, stat{"到期时间（本地）", localDate(v.Expires)})
 	}
-	facts(l, jadeIcon, state, values, "开运御守每日奖励按北京时间 05:00 重置。助手不会购买或续费月卡。")
+	note := "开运御守每日奖励按北京时间 05:00 重置。助手不会购买或续费月卡。"
+	if !v.Active {
+		note = "执行时会自动跳过月卡，不影响领取复活币。助手不会购买或续费月卡。"
+	}
+	facts(l, jadeIcon, v.label(), values, note)
 }
 
 func friendView(l layout, v friendsInfo) {

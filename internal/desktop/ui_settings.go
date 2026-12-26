@@ -8,11 +8,11 @@ import (
 )
 
 type scheduleForm struct {
-	mode                          *ui.Signal[int]
-	start, end                    *ui.Signal[string]
-	buy, buyBlue, catchUp, ticket *ui.Signal[bool]
-	saved                         *ui.Signal[Settings]
-	message                       *ui.Signal[string]
+	mode                 *ui.Signal[int]
+	start, end           *ui.Signal[string]
+	buy, catchUp, ticket *ui.Signal[bool]
+	saved                *ui.Signal[Settings]
+	message              *ui.Signal[string]
 }
 
 func scheduleMode(v Settings) int {
@@ -24,7 +24,7 @@ func scheduleMode(v Settings) int {
 
 func newScheduleForm(v Settings) scheduleForm {
 	return scheduleForm{mode: ui.NewSignal(scheduleMode(v)), start: ui.NewSignal(v.Start), end: ui.NewSignal(v.End),
-		buy: ui.NewSignal(v.Buy), buyBlue: ui.NewSignal(v.BuyBlue), catchUp: ui.NewSignal(v.CatchUp), ticket: ui.NewSignal(v.MonthTicket),
+		buy: ui.NewSignal(v.AutoBuyGifts), catchUp: ui.NewSignal(v.CatchUp), ticket: ui.NewSignal(v.MonthTicket),
 		saved: ui.NewSignal(v), message: ui.NewSignal("")}
 }
 
@@ -36,8 +36,7 @@ func (f scheduleForm) sync(v Settings) {
 	f.mode.Set(scheduleMode(v))
 	f.start.Set(v.Start)
 	f.end.Set(v.End)
-	f.buy.Set(v.Buy)
-	f.buyBlue.Set(v.BuyBlue)
+	f.buy.Set(v.AutoBuyGifts)
 	f.catchUp.Set(v.CatchUp)
 	f.ticket.Set(v.MonthTicket)
 	f.saved.Set(v)
@@ -49,12 +48,12 @@ func (f scheduleForm) value() Settings {
 	if f.mode.Get() == 1 {
 		mode = "random"
 	}
-	return Settings{Mode: mode, Start: f.start.Get(), End: f.end.Get(), Buy: f.buy.Get(), BuyBlue: f.buyBlue.Get(), CatchUp: f.catchUp.Get(), MonthTicket: f.ticket.Get()}
+	return Settings{Mode: mode, Start: f.start.Get(), End: f.end.Get(), AutoBuyGifts: f.buy.Get(), CatchUp: f.catchUp.Get(), MonthTicket: f.ticket.Get()}
 }
 func (f scheduleForm) dirty() bool {
 	a, b := f.value(), f.saved.Get()
 	return a.Mode != b.Mode || a.Start != b.Start || (a.Mode == "random" && a.End != b.End) ||
-		a.Buy != b.Buy || a.BuyBlue != b.BuyBlue || a.CatchUp != b.CatchUp || a.MonthTicket != b.MonthTicket
+		a.AutoBuyGifts != b.AutoBuyGifts || a.CatchUp != b.CatchUp || a.MonthTicket != b.MonthTicket
 }
 
 func (d *desk) saveSettings() {
@@ -107,7 +106,7 @@ func (d *desk) nightPage(l layout, p page) {
 		ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Justify(s.Center)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(812), s.Height(s.Fill), s.Padding(l.height(15, 23), l.width(21, 32, 38), l.height(14, 24)),
 				s.Gap(l.height(7, 13))).Draw(frame(panel)).Children(func() {
-				title, icon := "定时设置", gearIcon
+				title, icon := "执行设置", gearIcon
 				if p == helpPage {
 					title, icon = "使用帮助", bookIcon
 				}
@@ -178,27 +177,6 @@ func choices(selected *ui.Signal[int], labels ...string) {
 	})
 }
 
-func (d *desk) giftOption(l layout, on *ui.Signal[bool], label string, price int, tint s.Color) {
-	ui.Row().Style(fullRow(8), s.NoShrink(true)).Children(func() {
-		ui.Checkbox(on, label).Style(s.FontSize(15))
-		ui.Box().Style(flex())
-		if !l.narrow {
-			ui.Show(d.gallery.ready.Get, func() {
-				ui.Row().Style(s.Gap(5), s.Align(s.Center)).Children(func() {
-					for _, g := range gifts {
-						if g.Price == price {
-							size := l.height(24, 30)
-							ui.Box().Style(s.Width(size), s.Height(size)).Tooltip(items[g.Item].Name).Children(func() { d.gallery.icon(g.Item, size) })
-						}
-					}
-				})
-			})
-			ui.Box().Style(flex())
-		}
-		ui.Text(formatCoins(price)+" 铜币 / 件").Style(s.FontSize(14), s.FontWeight(s.Bold), s.TextColor(tint))
-	})
-}
-
 func (d *desk) preferences(l layout) {
 	f := d.form
 	gap := l.height(7, 15)
@@ -229,10 +207,13 @@ func (d *desk) preferences(l layout) {
 		divider()
 		subheading("领取内容")
 		ui.Checkbox(f.ticket, "顺便领月卡辉玉").Style(s.FontSize(15))
-		paragraph("仅领取已购开运御守的每日奖励，不购买或续费。")
-		d.giftOption(l, f.buyBlue, "自动购买蓝色礼物", bluePrice, blue)
-		d.giftOption(l, f.buy, "自动购买绿色礼物", greenPrice, jade)
-		paragraph("只买勾选的颜色，先蓝后绿，同款买完再换。库存不足不买。")
+		paragraph("没有月卡或月卡已到期时自动跳过，不购买或续费。")
+		ui.Row().Style(fullRow(8), s.NoShrink(true)).Children(func() {
+			ui.Checkbox(f.buy, "自动购买礼物").Style(s.FontSize(15))
+			ui.Box().Style(flex())
+			ui.Text("每日上限 "+formatCoins(giftDailyLimit)+" 铜币").Style(s.FontSize(14), s.FontWeight(s.Bold), s.TextColor(gold))
+		})
+		paragraph("先蓝后绿，同款买完再换。手动与定时共用额度，无法领币就不买。")
 	})
 	divider()
 	ui.Row().Style(fullRow(8), s.NoShrink(true)).Children(func() {
@@ -256,17 +237,18 @@ func (d *desk) help(l layout) {
 	open := func(label, url string) { button(label, dark, 34, 14, func() { d.ctx.OpenURL(url) }) }
 	scrollBody(l.height(9, 13), func() {
 		ui.Text("账户风险").Style(heading(18), s.TextColor(peach))
-		paragraph("保存账户后，启动助手会登录雀魂。刷新和定时领取也可能使其他设备下线，请先结束对局。自动操作可能导致账户受限，登录异常时请先停用定时。")
+		paragraph("保存账户后，启动助手会登录雀魂。刷新、立即执行和定时领取也可能使其他设备下线，请先结束对局。自动操作可能导致账户受限，登录异常时请先停用定时。")
 		open("查看雀魂服务协议", "https://www.maj-soul.com/#/service_bar")
 		divider()
 		d.galleryControls(l)
 		divider()
 		subheading("工具查询")
 		paragraph("每页缓存 1～5 分钟，过期后再进入会自动查询。点「刷新」重查本页，点「刷新全部」同步账户、铜币、定时状态和所有工具。查询可取消，不会购买或领奖。")
-		subheading("定时领取")
-		paragraph("在首页启用后，关闭窗口也能执行。电脑需开机、登录系统并联网。在「设置」里点「运行记录」查看结果。")
+		subheading("立即执行与定时")
+		paragraph("点首页「立即执行」按已保存的设置领取一次，无需启用定时。启用定时后，关闭窗口也能执行，电脑需开机、登录系统并联网。在设置的「运行记录」里查看结果。")
 		subheading("领币与礼物")
-		paragraph("最高段位为雀豪、今日未领且余额低于 18,000 铜币时可领。定时任务按勾选的颜色尽量购买，先蓝后绿，每种买完再换下一种。若库存不足或买完仍无法领取，就不花铜币。点首页「复活币」看试算。")
+		paragraph("最高段位为雀豪、今天未领且余额低于 18,000 铜币时可领。开启自动购买礼物后，领取前会尽量买满，先买蓝色（75,000 铜币），再买绿色（15,000 铜币）。库存或额度不足以领币时，整单不买。")
+		paragraph("本机每个账户手动和定时合计每天最多花 " + formatCoins(giftDailyLimit) + " 铜币，北京时间 05:00 重置。购买结果未确认时，当天暂停买礼物，请到游戏内核对。")
 		divider()
 		subheading("关于")
 		paragraph("雀魂助手由月离开发，是非官方工具。")
@@ -292,7 +274,7 @@ func (d *desk) historyButton(l layout) {
 		detail := func() string {
 			entry := d.latest.Get()
 			if entry.Text == "" {
-				return "查看本机定时运行记录"
+				return "查看本机手动和定时运行记录"
 			}
 			return entry.Time + "  " + entry.Text
 		}
@@ -310,7 +292,7 @@ func (d *desk) runHistory() {
 				return
 			}
 			if len(log) == 0 {
-				paragraph("还没有定时运行记录。启用后可在此查看结果。")
+				paragraph("手动或定时执行后，可在此查看结果。")
 				return
 			}
 			for _, v := range log {

@@ -155,7 +155,7 @@ func (d *desk) homeStatus(l layout) {
 				return "查询失败"
 			}
 			v, now := d.account.Get(), d.clock.Get()
-			return claimLabel(v, now, d.settings.Get(), d.currentShop(v.Balance, now))
+			return claimLabel(v, now)
 		}, func() { d.openTool(keyRevive) })
 		d.plaque(l, 1, jadeIcon, "月卡辉玉", d.monthLabel, func() { d.openTool(keyMonth) })
 		ui.DynamicOn(func() string {
@@ -174,9 +174,81 @@ func (d *desk) homeStatus(l layout) {
 	})
 	ui.Row().Style(fullRow(l.width(6, 11, 15)), s.Padding(l.height(6, 12), l.width(5, 16, 23), l.height(8, 16)), s.NoShrink(true)).Children(func() {
 		h := l.height(38, 48)
-		font := l.width(16, 18, 20)
+		font := l.width(14, 16, 18)
 		d.refreshButton(h, font)
+		d.executeButton(h, font)
 		d.scheduleButton(h, font)
+	})
+}
+
+var playIcon = lineIcon("M6 4L20 12L6 20Z")
+var dismissIcon = lineIcon("M6 6L18 18M6 18L18 6")
+
+// Keep feedback beside the controls so the tool dock stays usable.
+func (d *desk) homeNotice(l layout) {
+	ui.Row().Style(s.Position(s.Absolute), s.Left(l.width(8, 16, 24)), s.Bottom(l.height(14, 24)),
+		s.Width(s.Percent(l.width(34, 38, 41))), s.MaxWidth(300), s.Padding(12, 8, 12, 13), s.Gap(5), s.Align(s.Center)).
+		Draw(frame(dark)).Children(func() {
+		ui.Text(func() string {
+			return strings.ReplaceAll(d.notice.Get(), " · ", "\n")
+		}).Style(flex(), s.FontSize(l.width(13, 14, 15)), s.LineHeight(1.45), s.MaxLines(8)).Selectable().Tooltip(d.notice)
+		ui.ButtonBase().Label("关闭提示").Tooltip("关闭提示").OnClick(d.dismissNotice).
+			Style(s.Width(24), s.Height(28), s.Cursor(s.CursorPointer)).Children(func() { glyph(dismissIcon, 19, gold) })
+	})
+}
+
+func (d *desk) executeButton(h, font float32) {
+	tip := func() string {
+		s := d.settings.Get()
+		text := "立即领取复活币。"
+		if s.MonthTicket {
+			text += "有月卡时一并领取辉玉。"
+		}
+		if s.AutoBuyGifts {
+			text += "自动购买礼物每天最多花 " + formatCoins(giftDailyLimit) + " 铜币。"
+		}
+		return text + "请先结束对局。"
+	}
+	ui.Show(func() bool { return d.busy.Get() == "执行中" }, func() {
+		button("执行中…", sun, h, font, d.executeNow, flex(), s.Padding(0, 4)).Disabled(true).DimDisabled(false)
+	}, func() {
+		iconButton("立即执行", playIcon, sun, h, font, d.executeNow, flex(), s.Padding(0, 4)).
+			Tooltip(tip).Description(tip).Disabled(d.working).DimDisabled(false).Style(s.When(d.working, s.Opacity(.82)))
+	})
+}
+
+func (d *desk) executeNow() {
+	if d.working() || !d.connected.Peek() || d.editing.Peek() {
+		return
+	}
+	if d.form.dirty() {
+		d.open(settingsPage)
+		d.form.message.Set("未保存：请先保存设置，再回首页执行")
+		return
+	}
+	d.unscheduleRead()
+	settings, login, accountID := d.settings.Peek(), d.loginFile, d.accountID
+	month := d.results[keyMonth].Peek()
+	d.work("执行中", func() (func(), error) {
+		result, err := d.session.runNow(d.lifetime, settings, login, accountID)
+		return func() {
+			if !sameLogin(login, d.loginFile) {
+				return
+			}
+			if result.revive != nil && result.revive.Checked.Equal(d.account.Peek().Updated) {
+				d.accountID = result.accountID
+				d.results[keyRevive].Set(result.revive)
+				if settings.MonthTicket {
+					month = result.month
+				}
+				d.results[keyMonth].Set(month)
+			}
+			if err == nil {
+				d.briefNotice(result.message)
+			} else if result.message != "" {
+				d.notice.Set(result.message + " · " + err.Error())
+			}
+		}, err
 	})
 }
 
@@ -185,7 +257,12 @@ func (d *desk) refreshButton(h, font float32) {
 	ui.Show(func() bool { return d.busy.Get() == "查询中" }, func() {
 		ui.ButtonBase().Label("取消查询").OnClick(d.cancelQuery).Draw(frame(plum)).
 			Style(cell, s.Height(h), s.Gap(8), s.Cursor(s.CursorPointer)).Children(func() {
-			ui.Text("取消查询").Style(heading(font))
+			ui.Text(func() string {
+				if font <= 14 && d.refreshingAll() {
+					return "取消"
+				}
+				return "取消查询"
+			}).Style(heading(font))
 			ui.Show(d.refreshingAll, func() {
 				ui.Text(func() string {
 					p := d.progress.Get()
@@ -223,14 +300,7 @@ func (d *desk) monthLabel() string {
 	if !t.current(result.Checked, now) {
 		return "待刷新"
 	}
-	switch {
-	case !t.Active:
-		return "无月卡"
-	case t.Claimed:
-		return rewardClaimed
-	default:
-		return "待领"
-	}
+	return t.label()
 }
 
 func (d *desk) plaque(l layout, idx, icon int, label string, value func() string, action func()) {
@@ -280,7 +350,7 @@ func (d *desk) scheduleButton(h, font float32) {
 		if label == "清理系统任务" {
 			size, icon = min(font, 14), nil
 		}
-		iconButton(label, icon, sun, h, size, func() {
+		iconButton(label, icon, dark, h, size, func() {
 			if label != "启用定时" {
 				d.work("停用中", func() (func(), error) {
 					msg, err := d.m.pause(unregister)

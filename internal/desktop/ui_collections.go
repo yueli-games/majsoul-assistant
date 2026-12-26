@@ -65,18 +65,6 @@ func (d *desk) shopView(l layout, v shopInfo) {
 		}
 	}
 	stats(l, stat{"铜币", formatCoins(v.Balance)}, stat{"蓝礼物", fmt.Sprintf("%d 件", blueLeft)}, stat{"绿礼物", fmt.Sprintf("%d 件", greenLeft)})
-	policy := d.settings.Get().gifts()
-	plan, err := policy.plan(v.Balance, v.stock)
-	msg := "余额不足以购买已勾选的礼物"
-	switch {
-	case !policy.enabled():
-		msg = "可在设置中开启礼物购买"
-	case err != nil:
-		msg = err.Error()
-	case plan.count() > 0:
-		msg = fmt.Sprintf("%s  ·  花费 %s  ·  剩 %s", plan.summary(), formatCoins(v.Balance-plan.after), formatCoins(plan.after))
-	}
-	ui.Text("试算  ·  "+msg).Style(s.Width(s.Fill), s.TextAlign(s.Center), s.FontSize(l.width(13, 14, 15)), s.TextColor(soft))
 	indices := make([]int, len(v.Goods))
 	for i := range indices {
 		indices[i] = i
@@ -106,11 +94,6 @@ func (d *desk) shopView(l layout, v shopInfo) {
 					label, color = "售罄", peach
 				}
 				ui.Text(label).Style(s.FontSize(12), s.TextColor(color))
-				for _, order := range plan.orders {
-					if order.Gift.ID == x.ID {
-						ui.Text(fmt.Sprintf("试算 ×%d", order.count)).Style(s.FontSize(12), s.TextColor(gold), s.FontWeight(s.Bold))
-					}
-				}
 			})
 		})
 	})

@@ -122,6 +122,7 @@ func deskView(m Manager, smoke bool) {
 	}
 	d.ctx.SetTheme(ui.DarkTheme().WithAccent(gold))
 	if !smoke {
+		d.syncLogin()
 		d.watchLocalState()
 		if have {
 			// Delay only long enough to coalesce a navigation click at startup.
@@ -169,10 +170,14 @@ func (d *desk) render() {
 			})
 		})
 		ui.Show(func() bool { return d.notice.Get() != "" }, func() {
-			ui.Row().Style(s.Position(s.Absolute), s.Left(12), s.Right(12), s.Bottom(10), s.Padding(10, 16), s.Gap(10), s.Align(s.Center)).
-				Draw(frame(plum)).Children(func() {
-				ui.Text(d.notice).Style(flex(), s.FontSize(14), s.MaxLines(3)).Selectable().Tooltip(d.notice)
-				button("关闭提示", dark, 32, 13, d.dismissNotice)
+			ui.Show(func() bool { return d.page.Get() == homePage && !d.editing.Get() }, func() {
+				ui.DynamicOn(func() layout { return windowLayout(size.Get()) }, d.homeNotice)
+			}, func() {
+				ui.Row().Style(s.Position(s.Absolute), s.Left(12), s.Right(12), s.Bottom(10), s.Padding(10, 16), s.Gap(10), s.Align(s.Center)).
+					Draw(frame(plum)).Children(func() {
+					ui.Text(d.notice).Style(flex(), s.FontSize(14), s.MaxLines(3)).Selectable().Tooltip(d.notice)
+					button("关闭提示", dark, 32, 13, d.dismissNotice)
+				})
 			})
 		})
 	})
@@ -222,7 +227,7 @@ func (d *desk) syncLocal() {
 	d.nextRun.Set(d.m.planText())
 	latest := lastRun(d.m)
 	if latest != d.latest.Peek() {
-		// A scheduler run may have changed the ticket, inventory and balance.
+		// A reward run may have changed the ticket, inventory and balance.
 		for _, key := range []toolKey{keyMonth, keyRevive, keyBag, keyShop} {
 			d.results[key].Set(nil)
 		}
@@ -597,12 +602,12 @@ func formatCoins(v int) string {
 	return digits
 }
 
-func claimLabel(v AccountView, now time.Time, s Settings, shop *shopInfo) string {
+func claimLabel(v AccountView, now time.Time) string {
 	if v.Updated.IsZero() {
 		return "待查询"
 	}
 	if !currentReviveDay(v.ReviveChecked, now) {
 		return "待刷新"
 	}
-	return previewRevive(v.Claimed, v.Playing, max(v.Four.tier(), v.Three.tier()), v.Balance, s, shop).brief
+	return describeRevive(v.Claimed, v.Playing, max(v.Four.tier(), v.Three.tier()), v.Balance).brief
 }

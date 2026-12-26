@@ -41,8 +41,8 @@ func TestMonthTicketReward(t *testing.T) {
 		want                                  string
 		wantErr                               bool
 	}{
-		{name: "no ticket", noTicket: true, steps: []string{get}, want: "无有效月卡"},
-		{name: "expired at reset", expiry: reset, steps: []string{get, clock}, want: "无有效月卡"},
+		{name: "no ticket", noTicket: true, steps: []string{get}},
+		{name: "expired at reset", expiry: reset, steps: []string{get, clock}},
 		{name: "already claimed at reset", last: reset, expiry: reset + 99, steps: []string{get, clock}, want: "月卡今天已领"},
 		{name: "future timestamp", last: reset + 1, expiry: reset + 99, steps: []string{get, clock}, wantErr: true},
 		{name: "previous game day", last: reset - 1, expiry: reset + 99, after: reset, steps: []string{get, clock, claim, get, clock}, want: "月卡已领 60 辉玉"},
@@ -85,13 +85,18 @@ func TestMonthTicketReward(t *testing.T) {
 				}
 				return &lq.ResPayMonthTicket{ResourceId: 2, ResourceCount: 60}, nil
 			}
+			var observed []ticketInfo
 			got, paid, err := claimMonthTicket(t.Context(), c, pay, func() error {
 				checked = true
 				if tc.paused {
 					return errors.New("paused")
 				}
 				return nil
-			})
+			}, func(v ticketInfo) { observed = append(observed, v) })
+			if !tc.wantErr && (len(observed) != 1 || observed[0].Active != (tc.expiry > reset) ||
+				observed[0].Claimed != (tc.last == reset || paid) || observed[0].Expires != tc.expiry) {
+				t.Fatalf("unexpected home status: %+v", observed)
+			}
 			if got != tc.want || (err != nil) != tc.wantErr || !slices.Equal(calls, tc.steps) || paid != (pushed && !tc.wantErr) {
 				t.Fatalf("got %q, %v, calls %v; want %q, error %t, calls %v", got, err, calls, tc.want, tc.wantErr, tc.steps)
 			}
@@ -124,7 +129,7 @@ func TestMonthTicketReadRejectionStopsClaim(t *testing.T) {
 		_, paid, err := claimMonthTicket(t.Context(), c, func(context.Context) (*lq.ResPayMonthTicket, error) {
 			t.Fatal("attempted a write after a failed query")
 			return nil, nil
-		}, nil)
+		}, nil, nil)
 		if paid || err == nil || !strings.Contains(err.Error(), "42") {
 			t.Fatalf("%s: %v", method, err)
 		}

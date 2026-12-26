@@ -10,7 +10,7 @@ import (
 	"github.com/yueli-games/majsoul-go"
 )
 
-// A window owns one read-only stream. All operations run in its serial worker.
+// The window serializes its queries and explicit reward execution on one socket.
 // The idle timer only closes the exact socket it was created for. It never
 // accesses mutable session state or holds the scheduler's account lock.
 const idleReadTimeout = 2 * time.Minute

@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -11,13 +12,9 @@ import (
 
 func TestPlannedGiftsUsesGiftPriceNotClaimThreshold(t *testing.T) {
 	for _, v := range [][2]int{{0, 0}, {14999, 0}, {15000, 1}, {16000, 1}, {17999, 1}, {18000, 1}, {29999, 1}, {30000, 2}, {31000, 2}, {34000, 2}, {44000, 2}, {45000, 3}} {
-		enabled, err := (giftPolicy{green: true}).estimate(v[0])
-		if n := enabled.count(); err != nil || n != v[1] {
-			t.Fatalf("%d → %d, want %d", v[0], n, v[1])
-		}
-		disabled, err := (giftPolicy{}).estimate(v[0])
-		if n := disabled.count(); err != nil || n != 0 {
-			t.Fatalf("disabled bought %d gifts at %d balance", n, v[0])
+		spend, err := giftSpend(v[0], giftDailyLimit)
+		if err != nil || spend != greenPrice*v[1] {
+			t.Fatalf("%d → %d, want %d gifts", v[0], spend, v[1])
 		}
 	}
 }
@@ -30,9 +27,13 @@ func TestSpendUntilBelowGiftPriceWithPreflight(t *testing.T) {
 		{14999, 4, 0, 14999, false}, {15000, 4, 1, 0, false}, {15000, 0, 0, 15000, true}, {16000, 4, 1, 1000, false}, {30000, 4, 2, 0, false}, {34000, 4, 2, 4000, false}, {34000, 1, 0, 34000, true},
 	} {
 		balance, left, requests := tc.balance, tc.inventory, 0
-		snap, n, e := (giftPolicy{green: true}).lowerBalance(Snapshot{Balance: balance, Rank: 4}, func() ([]stock, error) {
+		spend, err := giftSpend(balance, giftDailyLimit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap, n, e := lowerBalance(Snapshot{Balance: balance, Rank: 4}, spend, func() ([]stock, error) {
 			return []stock{{gift{ID: 4, Item: 303041, Price: greenPrice, Limit: 4}, left}}, nil
-		}, func(g gift) (Snapshot, error) {
+		}, func(g gift, _ Snapshot) (Snapshot, error) {
 			if g.ID != 4 {
 				t.Fatal(g)
 			}
@@ -48,9 +49,9 @@ func TestSpendUntilBelowGiftPriceWithPreflight(t *testing.T) {
 }
 func TestBuyStopsOnUnknown(t *testing.T) {
 	requests := 0
-	_, n, e := (giftPolicy{green: true}).lowerBalance(Snapshot{Balance: 34000, Rank: 4}, func() ([]stock, error) {
+	_, n, e := lowerBalance(Snapshot{Balance: 34000, Rank: 4}, 30000, func() ([]stock, error) {
 		return []stock{{gift{ID: 4, Item: 303041, Price: greenPrice, Limit: 4}, 4}}, nil
-	}, func(g gift) (Snapshot, error) { requests++; return Snapshot{}, errors.New("连接中断") })
+	}, func(g gift, _ Snapshot) (Snapshot, error) { requests++; return Snapshot{}, errors.New("连接中断") })
 	if n != 0 || requests != 1 || e == nil || !strings.Contains(e.Error(), "连接中断") {
 		t.Fatal(n, requests, e)
 	}
@@ -63,7 +64,7 @@ func TestGiftPurchaseStopsOnStaleShelf(t *testing.T) {
 	}
 	s := Snapshot{Balance: 119000, Rank: 4}
 	requests := 0
-	_, n, err := (giftPolicy{green: true, blue: true}).lowerBalance(s, func() ([]stock, error) { return available, nil }, func(g gift) (Snapshot, error) {
+	_, n, err := lowerBalance(s, 105000, func() ([]stock, error) { return available, nil }, func(g gift, _ Snapshot) (Snapshot, error) {
 		requests++
 		s.Balance -= g.Price
 		return s, nil
@@ -73,28 +74,89 @@ func TestGiftPurchaseStopsOnStaleShelf(t *testing.T) {
 	}
 }
 
-func TestReviveEstimateUsesSavedOptionsAndVerifiedStock(t *testing.T) {
+func TestHomeShowsClaimStateWithoutEstimatingOrders(t *testing.T) {
 	now := time.Now()
-	s := Settings{Enabled: true, Buy: true}
 	a := Snapshot{Rank: 4, Four: Level{ID: 10401}, Balance: 44000}
-	v := a.view(now)
 	if a.coins().EligibleWithoutBuying {
-		t.Fatal("direct eligibility changed by a purchase estimate")
+		t.Fatal("wallet is too high to claim directly")
 	}
-	preview := previewRevive(false, false, a.Rank, a.Balance, s, nil)
-	if preview.plan.green != 2 || preview.plan.blue != 0 || preview.plan.after != 14000 || preview.plan.after+amount != 32000 || claimLabel(v, now, s, nil) != preview.brief || claimLabel(v, now, Settings{}, nil) == preview.brief {
-		t.Fatal("home did not account for green gifts", preview)
+	status := claimLabel(a.view(now), now)
+	a.Balance = 12000
+	if !a.coins().EligibleWithoutBuying || status == "" || claimLabel(a.view(now), now) != status {
+		t.Fatal("home status should be independent of the order size")
 	}
-	_, stock, err := checkedShelf(majsoul.Shop{Goods: []majsoul.Good{{ID: 1, Bought: 3}, {ID: 10}}})
-	if err != nil {
+	a.Claimed = true
+	if claimLabel(a.view(now), now) != rewardClaimed {
+		t.Fatal("missing confirmed claim")
+	}
+	a.Claimed, a.Playing = false, true
+	if claimLabel(a.view(now), now) == status {
+		t.Fatal("missing game in progress")
+	}
+	a.Playing, a.Four.ID = false, 10301
+	if claimLabel(a.view(now), now) == status {
+		t.Fatal("missing rank restriction")
+	}
+}
+
+func TestGiftDailyAllowanceAndReset(t *testing.T) {
+	m := Manager{t.TempDir()}
+	reset := time.Date(2026, 12, 16, 21, 0, 0, 0, time.UTC)
+	now := reset.Add(-time.Minute)
+	b, err := m.giftBudget(42, now)
+	if err != nil || b.Spent != 0 {
+		t.Fatal(b, err)
+	}
+	if err := b.reserve(bluePrice, now); err != nil {
 		t.Fatal(err)
 	}
-	shop := &shopInfo{Balance: a.Balance, stock: stock}
-	if short := previewRevive(false, false, a.Rank, a.Balance, s, shop); short.plan.count() != 0 || short.brief == preview.brief {
-		t.Fatal("insufficient stock treated as a complete plan", short)
+	if _, err := m.giftBudget(42, now); err == nil {
+		t.Fatal("an unconfirmed purchase must block another order after restart")
 	}
-	if previewRevive(true, false, 4, a.Balance, s, nil).plan.count() != 0 || previewRevive(false, true, 4, a.Balance, s, nil).plan.count() != 0 || previewRevive(false, false, 3, a.Balance, s, nil).plan.count() != 0 {
-		t.Fatal("purchase shown when claiming is blocked")
+	if err := b.confirm(164000, 89000); err != nil {
+		t.Fatal(err)
+	}
+	b, err = m.giftBudget(42, now)
+	if err != nil || b.Spent != bluePrice {
+		t.Fatal(b, err)
+	}
+	if _, err := m.giftBudget(42, now.Add(-time.Second)); err == nil {
+		t.Fatal("clock rollback reset the allowance")
+	}
+	if other, err := m.giftBudget(43, now); err != nil || other.Spent != 0 {
+		t.Fatal("unrelated account lost its allowance", err)
+	}
+	if err := b.reserve(bluePrice, reset); err == nil {
+		t.Fatal("continued a run across reset")
+	}
+	if err := b.reserve(bluePrice, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.confirm(89000, 13999); err == nil {
+		t.Fatal("wrong price accepted")
+	}
+	if _, err := m.giftBudget(42, reset.Add(-time.Second)); err == nil {
+		t.Fatal("incorrect debit should stay unconfirmed")
+	}
+	if next, err := m.giftBudget(42, reset); err != nil || next.Spent != 0 || next.Pending != 0 {
+		t.Fatal("daily allowance failed to reset", next, err)
+	}
+}
+
+func TestGiftSpendRequiresClaimableRemainder(t *testing.T) {
+	for used := 0; used <= giftDailyLimit; used += greenPrice {
+		left := giftDailyLimit - used
+		for _, balance := range []int{0, 14999, 15000, 17999, 18000, 31000, 44000, 164000, 168000, left + 17999, left + 18000, 999999} {
+			spend, err := giftSpend(balance, left)
+			if balance-left >= amount {
+				if !errors.Is(err, errGiftLimit) || spend != 0 {
+					t.Fatal("unclaimable order", used, balance, spend, err)
+				}
+			} else if err != nil || spend > left || spend > balance || spend%greenPrice != 0 ||
+				balance-spend >= amount || (spend < left && balance-spend >= greenPrice) {
+				t.Fatal("invalid spending plan", used, balance, spend, err)
+			}
+		}
 	}
 }
 
@@ -117,5 +179,28 @@ func TestReviewedGiftsMatchFixedCatalog(t *testing.T) {
 	}
 	if _, _, err := checkedShelf(majsoul.Shop{Goods: []majsoul.Good{{ID: 12, Bought: 3}}}); err == nil {
 		t.Fatal("accepted excessive blue purchase count")
+	}
+}
+
+func TestInvalidGiftLedgerDoesNotRestoreAllowance(t *testing.T) {
+	m := Manager{t.TempDir()}
+	now := ticketTime(162000)
+	b, err := m.giftBudget(42, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, record := range []any{nil, giftUsage{}, giftUsage{Checked: now}, giftUsage{Checked: now, Spent: -greenPrice}, giftUsage{Checked: now, Spent: giftDailyLimit + greenPrice}, giftUsage{Checked: now, Spent: greenPrice - 1}, giftUsage{Checked: now, Pending: 1}} {
+		if err := jsonSave(b.path, record); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.giftBudget(42, now); err == nil {
+			t.Fatal("invalid ledger accepted", record)
+		}
+	}
+	if err := os.WriteFile(b.path, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.giftBudget(42, now); err == nil {
+		t.Fatal("truncated ledger accepted")
 	}
 }

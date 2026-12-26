@@ -32,15 +32,21 @@ func fetchMonthTicket(ctx context.Context, c ticketReader) (majsoul.MonthTicket,
 	return t, now, nil
 }
 
-func claimMonthTicket(ctx context.Context, c ticketReader, pay func(context.Context) (*lq.ResPayMonthTicket, error), beforeWrite func() error) (string, bool, error) {
+func claimMonthTicket(ctx context.Context, c ticketReader, pay func(context.Context) (*lq.ResPayMonthTicket, error), beforeWrite func() error, observe func(ticketInfo)) (string, bool, error) {
 	before, now, err := fetchMonthTicket(ctx, c)
 	if err != nil {
 		return "", false, fmt.Errorf("月卡状态读取失败：%w", err)
 	}
-	if !before.ActiveAt(now) {
-		return "无有效月卡", false, nil
-	}
-	if before.ClaimedOn(now) {
+	status := ticketStatus(before, now)
+	if !status.Active || status.Claimed {
+		if observe != nil {
+			observe(status)
+		}
+		// The month card already has its own status on the home screen.
+		// No pass is an ordinary skip, not part of the coin result.
+		if !status.Active {
+			return "", false, nil
+		}
 		return "月卡今天已领", false, nil
 	}
 	if before.ID == 0 {
@@ -63,6 +69,9 @@ func claimMonthTicket(ctx context.Context, c ticketReader, pay func(context.Cont
 		after.ID != before.ID || !after.ExpiresAt.Equal(before.ExpiresAt) ||
 		!after.LastClaimedAt.After(before.LastClaimedAt) || !after.ClaimedOn(checked) {
 		return "", false, errors.New("月卡领取回执与服务器状态不符，不重发")
+	}
+	if observe != nil {
+		observe(ticketStatus(after, checked))
 	}
 	return fmt.Sprintf("月卡已领 %d 辉玉", receipt.GetResourceCount()), true, nil
 }

@@ -23,7 +23,7 @@ import (
 
 type Settings struct {
 	Mode, Start, End, Seed                      string
-	Enabled, Buy, BuyBlue, CatchUp, MonthTicket bool
+	Enabled, AutoBuyGifts, CatchUp, MonthTicket bool
 	CleanupPending                              bool
 	ChangedDate                                 string
 	EarliestToday                               int
@@ -606,7 +606,7 @@ func (m Manager) run(mode string) (text string, e error) {
 	if e != nil {
 		return "", e
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 110*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), rewardTimeout)
 	defer cancel()
 	c, account, e := sessionFirst(ctx, credential, beforeLogin)
 	if e != nil {
@@ -617,9 +617,6 @@ func (m Manager) run(mode string) (text string, e error) {
 	if mode == "query" {
 		return rewardStatus(account), nil
 	}
-	plan := rewardPlan{
-		gifts: s.gifts(), month: s.MonthTicket,
-		beforeWrite: m.stillActive, observe: m.cacheAccount, checkShop: verifyShop,
-	}
+	plan := m.rewards(s, m.stillActive, m.cacheAccount)
 	return plan.run(ctx, c, account)
 }

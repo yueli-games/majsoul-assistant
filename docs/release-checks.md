@@ -43,7 +43,7 @@ go run ./cmd/majsoul-assistant --window-smoke
 
 ## 发布三端安装包
 
-在 Apple 芯片 Mac 上准备 Go、Git、Xcode 命令行工具、`jq` 和 [GitHub CLI](https://cli.github.com/)。首次使用时执行 `gh auth login --hostname github.com --web --git-protocol ssh --skip-ssh-key`，按提示在 GitHub 输入终端显示的设备码。账号需能推送标签、读取构建产物和管理 Release。重新构建云端包还需能运行 Actions。
+在 Apple 芯片 Mac 上准备 Go、Git、Xcode 命令行工具、`jq` 和 [GitHub CLI](https://cli.github.com/)。首次使用时执行 `gh auth login --hostname github.com --web --git-protocol ssh --skip-ssh-key`，按提示在 GitHub 输入终端显示的设备码。账号需能推送标签、运行 Actions 和管理 Release。
 
 ### 发布新版本
 
@@ -53,9 +53,11 @@ go run ./cmd/majsoul-assistant --window-smoke
 bash scripts/publish-release.sh vX.Y.Z --push-tag
 ```
 
-1. GitHub Actions 在 Ubuntu 上为该标签构建 Windows 和 Linux，并保存 7 天构建产物。云端只读仓库，不负责公开发布。
+1. 推送标签后，GitHub Actions 在 Ubuntu 上构建 Windows 和 Linux。构建任务只读仓库，产物在云端保留 7 天。
 2. 本机从同一标签建立独立目录，关闭 Go 工作区，运行测试、竞态检查和打包。Mac 包解压后复查版本、架构、最低系统、签名，并在空配置下启动测试窗口。运行期间保持本机登录并联网。
-3. 本机下载对应任务的两个包，校验 SHA-256，生成三端共用的 `SHA256SUMS.txt`。先上传草稿，逐件比对 GitHub 返回的摘要，再公开并复查。产物保存在 `release/<标签>-<提交前12位>/`。
+3. 本机创建草稿，**只上传 Mac ZIP**。本机目录 `release/<标签>-<提交前12位>/` 留存 Mac 包和校验文件。Windows 和 Linux 包全程留在 GitHub。
+4. 云端附件任务核对 Mac 摘要，取回指定构建任务的两个包，验证内容后把 Windows 包、Linux 包和三端共用的 `SHA256SUMS.txt` 直接上传到同一草稿。只有上传任务需要写入仓库内容的权限，核验任务只读。
+5. 本机通过 API 读取四份附件的摘要，重建并比对校验文件，再将草稿公开并核对最新版链接。
 
 ### 已有标签或中途失败
 
@@ -65,7 +67,8 @@ bash scripts/publish-release.sh vX.Y.Z --push-tag
 | 标签已推送，继续本次发布 | `bash scripts/publish-release.sh vX.Y.Z` |
 | 指定已完成或仍在执行的云端任务 | `bash scripts/publish-release.sh vX.Y.Z --run 任务编号` |
 | 原任务没有产物或产物已过期 | `bash scripts/publish-release.sh vX.Y.Z --dispatch`，使用当前 `main` 的流程从原标签重新构建 |
+| 复核已公开版本，保留所有现有附件 | `bash scripts/publish-release.sh vX.Y.Z --verify 任务编号`，需要原来的 Mac 包和仍在保留期内的云端构建产物 |
 
-上传中断后保留本机产物和任务编号。重跑时使用同一任务，已上传且摘要一致的附件会保留。若标签、草稿内容或附件摘要不匹配，请先查明差异。已公开的版本不覆盖，修复后另发新版本。发布后请确认下载页和校验文件，可以用 `shasum -a 256 -c SHA256SUMS.txt` 检查下载的三个包。
+任务编号使用 `Release` 构建任务链接末尾的数字，上传任务 `Stage release assets` 有独立编号。上传中断后保留本机产物和构建任务编号。重跑时使用同一任务，已上传且摘要一致的附件会保留。若标签、草稿内容或附件摘要不匹配，请先查明差异。已公开的版本不覆盖，修复后另发新版本。发布后请确认下载页和校验文件，可以用 `shasum -a 256 -c SHA256SUMS.txt` 检查下载的三个包。
 
 Windows 检查 EXE 图标资源，Linux 检查执行权限和工具列表。两端仍需在相应桌面系统验证实际显示、输入和定时服务。Mac 使用本地签名，未经 Apple 公证。Windows 未做 Authenticode 签名。

@@ -1,69 +1,107 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd -- "$(dirname -- "$0")/.."
-tag="${1:?用法: scripts/package-release.sh vX.Y.Z}"
-if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-  printf '无效版本：%s（需要 vX.Y.Z）\n' "$tag" >&2
-  exit 1
-fi
-if [[ "$(uname -s)" != Darwin ]]; then
-  printf '%s\n' '请在 macOS 上运行，以验证 App 签名和保留应用包。' >&2
-  exit 1
-fi
+scripts="$(cd -- "$(dirname -- "$0")" && pwd -P)"
+cd -- "$scripts/.."
 root="$PWD"
+tag="${1:?用法: scripts/package-release.sh vX.Y.Z [macos|cloud]}"
+target="${2:-macos}"
+if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+  echo "无效版本：$tag（需要 vX.Y.Z）" >&2
+  exit 1
+fi
+case "$target" in
+  macos)
+    [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ] || { echo '请在 Apple 芯片 Mac 上打包。' >&2; exit 1; }
+    platforms=(macos) ;;
+  cloud) platforms=(windows linux) ;;
+  *) echo '请选择 macos 或 cloud。' >&2; exit 1 ;;
+esac
+commit="$(git rev-parse --verify "refs/tags/$tag^{commit}")"
 prefix="majsoul-assistant-$tag"
-out="$root/release"
-stage="$(mktemp -d)"
-trap 'rm -rf "$stage"' EXIT
-mkdir -p "$out" "$stage/windows" "$stage/linux" "$stage/macos"
+out="$root/release/$tag-${commit:0:12}"
+mkdir -p "$root/.task" "$out"
+stage="$(mktemp -d "$root/.task/package.XXXXXXXX")"
+trap 'rm -rf -- "$stage"' EXIT
+# A detached, clean clone keeps local settings, ignored resources and sibling SDKs out.
+git -c advice.detachedHead=false clone --quiet --no-local --depth=1 --branch "$tag" "$root" "$stage/source"
+cd "$stage/source"
+test "$(git rev-parse HEAD)" = "$commit"
+export CGO_ENABLED=0 GOWORK=off GOFLAGS=-mod=readonly
+go test -count=1 ./...
+go vet ./...
+go mod verify
+if [ "$target" = macos ]; then
+  CGO_ENABLED=1 go test -race -count=1 ./...
+fi
+MAJSOUL_LOCAL_ICON="$PWD/packaging/brand/ichihime.png" bash "$scripts/build.sh" "$target" "$PWD"
+test -z "$(git status --porcelain)"
 
-MAJSOUL_LOCAL_ICON="$root/packaging/brand/ichihime.png" bash scripts/build.sh
-app="$stage/macos/雀魂助手.app"
-ditto 'dist/雀魂助手.app' "$app"
-plutil -replace CFBundleShortVersionString -string "${tag#v}" "$app/Contents/Info.plist"
-plutil -replace CFBundleVersion -string "${tag#v}" "$app/Contents/Info.plist"
-codesign --force --sign - "$app"
-codesign --verify --strict "$app"
-test -s "$app/Contents/Resources/LocalIcon.icns"
-cp dist/majsoul-assistant-windows-amd64.exe "$stage/windows/majsoul-assistant.exe"
-install -m 755 dist/majsoul-assistant-linux-amd64 "$stage/linux/majsoul-assistant"
-for platform in windows linux macos; do
-  cp packaging/licenses/lz4.txt "$stage/$platform/"
-  cp LICENSE README.md packaging/brand/NOTICE.md "$stage/$platform/"
-  mkdir -p "$stage/$platform/packaging/brand" "$stage/$platform/docs/screenshots"
-  cp packaging/brand/{ichihime.png,NOTICE.md} "$stage/$platform/packaging/brand/"
-  cp docs/{tools.md,behavior.md} "$stage/$platform/docs/"
-  cp docs/screenshots/{home-v03.jpg,fixed-v03.jpg} "$stage/$platform/docs/screenshots/"
+check_binary() {
+  local info
+  info="$(go version -m "$1")"
+  grep -Fq $'mod\tgithub.com/yueli-games/majsoul-assistant\t'"$tag"$'\t' <<<"$info"
+  grep -Fqx $'\tbuild\t'"vcs.revision=$commit" <<<"$info"
+  grep -Fqx $'\tbuild\tvcs.modified=false' <<<"$info"
+  grep -Fqx $'\tbuild\t'"GOOS=$2" <<<"$info"
+  grep -Fqx $'\tbuild\t'"GOARCH=$3" <<<"$info"
+}
+
+docs=(LICENSE README.md packaging/brand/{ichihime.png,NOTICE.md} docs/{tools.md,behavior.md} docs/screenshots/{home-v03.jpg,fixed-v03.jpg})
+for platform in "${platforms[@]}"; do
+  dest="$stage/$platform"
+  mkdir -p "$dest/packaging/brand" "$dest/docs/screenshots"
+  cp packaging/licenses/lz4.txt packaging/brand/NOTICE.md "$dest/"
+  for file in "${docs[@]}"; do cp "$file" "$dest/$file"; done
+  mkdir "$stage/check-$platform"
 done
-ditto -c -k "$stage/macos" "$stage/$prefix-macos-arm64.zip"
-ditto -c -k "$stage/windows" "$stage/$prefix-windows-amd64.zip"
-COPYFILE_DISABLE=1 tar -czf "$stage/$prefix-linux-amd64.tar.gz" -C "$stage/linux" majsoul-assistant LICENSE README.md NOTICE.md lz4.txt packaging docs
-(
-  cd "$stage"
-  shasum -a 256 "$prefix-macos-arm64.zip" "$prefix-windows-amd64.zip" "$prefix-linux-amd64.tar.gz" > SHA256SUMS.txt
-  shasum -a 256 -c SHA256SUMS.txt
-)
-mkdir "$stage/check-mac" "$stage/check-win" "$stage/check-linux"
-ditto -x -k "$stage/$prefix-macos-arm64.zip" "$stage/check-mac"
-ditto -x -k "$stage/$prefix-windows-amd64.zip" "$stage/check-win"
-tar -xzf "$stage/$prefix-linux-amd64.tar.gz" -C "$stage/check-linux"
-codesign --verify --strict "$stage/check-mac/雀魂助手.app"
-test "$(plutil -extract CFBundleShortVersionString raw "$stage/check-mac/雀魂助手.app/Contents/Info.plist")" = "${tag#v}"
-test -x "$stage/check-linux/majsoul-assistant"
-for platform in mac win linux; do
-  test -s "$stage/check-$platform/packaging/brand/ichihime.png"
-  test -s "$stage/check-$platform/packaging/brand/NOTICE.md"
-  test -s "$stage/check-$platform/docs/tools.md"
-  test -s "$stage/check-$platform/docs/behavior.md"
-  test -s "$stage/check-$platform/docs/screenshots/home-v03.jpg"
-  test -s "$stage/check-$platform/docs/screenshots/fixed-v03.jpg"
-  cmp README.md "$stage/check-$platform/README.md"
-  cmp packaging/licenses/lz4.txt "$stage/check-$platform/lz4.txt"
+
+if [ "$target" = macos ]; then
+  files=("$prefix-macos-arm64.zip")
+  app="$stage/macos/雀魂助手.app"
+  ditto dist/雀魂助手.app "$app"
+  plutil -replace CFBundleShortVersionString -string "${tag#v}" "$app/Contents/Info.plist"
+  plutil -replace CFBundleVersion -string "${tag#v}" "$app/Contents/Info.plist"
+  codesign --force --sign - "$app"
+  ditto -c -k "$stage/macos" "$stage/${files[0]}"
+  ditto -x -k "$stage/${files[0]}" "$stage/check-macos"
+  app="$stage/check-macos/雀魂助手.app"
+  info="$app/Contents/Info.plist"
+  binary="$app/Contents/MacOS/MajsoulAssistant"
+  codesign --verify --strict "$app"
+  test -s "$app/Contents/Resources/LocalIcon.icns"
+  test "$(plutil -extract CFBundleIdentifier raw "$info")" = io.github.yuelioi.majsoul-assistant
+  for key in CFBundleShortVersionString CFBundleVersion; do
+    test "$(plutil -extract "$key" raw "$info")" = "${tag#v}"
+  done
+  test "$(plutil -extract LSMinimumSystemVersion raw "$info")" = "$(vtool -show-build "$binary" | awk '$1 == "minos" { print $2 }')"
+  check_binary "$binary" darwin arm64
+  mkdir "$stage/home"
+  HOME="$stage/home" "$binary" --tools >/dev/null
+  HOME="$stage/home" "$binary" --window-smoke
+else
+  files=("$prefix-windows-amd64.zip" "$prefix-linux-amd64.tar.gz")
+  cp dist/majsoul-assistant-windows-amd64.exe "$stage/windows/majsoul-assistant.exe"
+  install -m 755 dist/majsoul-assistant-linux-amd64 "$stage/linux/majsoul-assistant"
+  (cd "$stage/windows" && zip -q -r "$stage/${files[0]}" .)
+  COPYFILE_DISABLE=1 tar -czf "$stage/${files[1]}" -C "$stage/linux" majsoul-assistant LICENSE README.md NOTICE.md lz4.txt packaging docs
+  unzip -q "$stage/${files[0]}" -d "$stage/check-windows"
+  tar -xzf "$stage/${files[1]}" -C "$stage/check-linux"
+  check_binary "$stage/check-windows/majsoul-assistant.exe" windows amd64
+  go run "$scripts/render-brand.go" verify-windows "$stage/check-windows/majsoul-assistant.exe"
+  test -x "$stage/check-linux/majsoul-assistant"
+  check_binary "$stage/check-linux/majsoul-assistant" linux amd64
+  if [ "$(uname -s)" = Linux ]; then
+    "$stage/check-linux/majsoul-assistant" --tools >/dev/null
+  fi
+fi
+for platform in "${platforms[@]}"; do
+  dest="$stage/check-$platform"
+  cmp packaging/licenses/lz4.txt "$dest/lz4.txt"
+  cmp packaging/brand/NOTICE.md "$dest/NOTICE.md"
+  for file in "${docs[@]}"; do cmp "$file" "$dest/$file"; done
 done
-minimum="$(plutil -extract LSMinimumSystemVersion raw "$stage/check-mac/雀魂助手.app/Contents/Info.plist")"
-minos="$(vtool -show-build "$stage/check-mac/雀魂助手.app/Contents/MacOS/MajsoulAssistant" | awk '$1 == "minos" { print $2 }')"
-test "$minimum" = "$minos"
-GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" CGO_ENABLED=0 go run ./scripts/render-brand.go verify-windows "$stage/check-win/majsoul-assistant.exe"
-for file in "$prefix-macos-arm64.zip" "$prefix-windows-amd64.zip" "$prefix-linux-amd64.tar.gz" SHA256SUMS.txt; do
-  mv -f "$stage/$file" "$out/$file"
-done
+cd "$stage"
+shasum -a 256 "${files[@]}" > "SHA256SUMS-$target.txt"
+shasum -a 256 -c "SHA256SUMS-$target.txt"
+mv -f "${files[@]}" "SHA256SUMS-$target.txt" "$out/"
+printf '%s · %s · %s\n' "$commit" "$target" "$out"

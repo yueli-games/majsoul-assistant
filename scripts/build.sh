@@ -1,49 +1,53 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd -- "$(dirname -- "$0")/.."
+scripts="$(cd -- "$(dirname -- "$0")" && pwd -P)"
+target="${1:-all}"
+case "$target" in
+  macos|cloud|all) ;;
+  *) echo "用法: scripts/build.sh [macos|cloud|all] [源码目录]" >&2; exit 1 ;;
+esac
+cd -- "${2:-$scripts/..}"
 export CGO_ENABLED=0
 mkdir -p dist
 host_build=(env "GOOS=$(go env GOHOSTOS)" "GOARCH=$(go env GOHOSTARCH)")
-"${host_build[@]}" go run ./scripts/render-brand.go
-rsrc="cmd/majsoul-assistant/brand_windows_amd64.syso"
-if ! (set -o noclobber; cat dist/brand_windows_amd64.syso > "$rsrc"); then
-  printf '%s\n' "Windows resource path already exists: $rsrc" >&2
-  exit 1
-fi
-local_brand=""
+"${host_build[@]}" go run "$scripts/render-brand.go" "$target"
+
+generated=()
 cleanup() {
-  rm -f "$rsrc"
-  if [ -n "$local_brand" ]; then rm -f "$local_brand"; fi
+  if [ "${#generated[@]}" -gt 0 ]; then rm -f -- "${generated[@]}"; fi
 }
 trap cleanup EXIT
-if [ -n "${MAJSOUL_LOCAL_ICON:-}" ]; then
-  candidate="internal/desktop/brand/local-build.png"
-  if ! (set -o noclobber; cat dist/majsoul-assistant.png > "$candidate"); then
-    printf '%s\n' "Local icon path already exists: $candidate" >&2
+add_resource() {
+  if ! (set -o noclobber; cat "$1" > "$2"); then
+    printf '无法写入资源，已有文件不会覆盖：%s\n' "$2" >&2
     exit 1
   fi
-  local_brand="$candidate"
+  generated+=("$2")
+}
+if [ -n "${MAJSOUL_LOCAL_ICON:-}" ]; then
+  add_resource dist/majsoul-assistant.png internal/desktop/brand/local-build.png
 fi
-GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "dist/雀魂助手.app/Contents/MacOS/MajsoulAssistant" ./cmd/majsoul-assistant &
-mac=$!
-GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w -H=windowsgui" -o dist/majsoul-assistant-windows-amd64.exe ./cmd/majsoul-assistant &
-win=$!
-GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/majsoul-assistant-linux-amd64 ./cmd/majsoul-assistant &
-lin=$!
-wait "$mac"; wait "$win"; wait "$lin"
-mac_contents="dist/雀魂助手.app/Contents"
-cp packaging/licenses/lz4.txt "$mac_contents/Resources/lz4.txt"
-if [ -n "$local_brand" ]; then
-  mv -f "$mac_contents/Resources/MajsoulAssistant.icns" "$mac_contents/Resources/LocalIcon.icns"
-  sed 's/MajsoulAssistant\.icns/LocalIcon.icns/; s@<string>2</string>@<string>3</string>@' packaging/macos/Info.plist > "$mac_contents/Info.plist"
-else
-  rm -f "$mac_contents/Resources/LocalIcon.icns"
-  cp packaging/macos/Info.plist "$mac_contents/Info.plist"
+
+if [ "$target" != cloud ]; then
+  app="dist/雀魂助手.app"
+  GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "$app/Contents/MacOS/MajsoulAssistant" ./cmd/majsoul-assistant
+  cp packaging/licenses/lz4.txt "$app/Contents/Resources/lz4.txt"
+  if [ -n "${MAJSOUL_LOCAL_ICON:-}" ]; then
+    mv -f "$app/Contents/Resources/MajsoulAssistant.icns" "$app/Contents/Resources/LocalIcon.icns"
+    sed 's/MajsoulAssistant\.icns/LocalIcon.icns/; s@<string>2</string>@<string>3</string>@' packaging/macos/Info.plist > "$app/Contents/Info.plist"
+  else
+    rm -f "$app/Contents/Resources/LocalIcon.icns"
+    cp packaging/macos/Info.plist "$app/Contents/Info.plist"
+  fi
+  if [ "$(uname -s)" = Darwin ]; then
+    codesign --force --sign - "$app"
+    codesign --verify --strict "$app"
+  fi
 fi
-"${host_build[@]}" go run ./scripts/render-brand.go verify-windows dist/majsoul-assistant-windows-amd64.exe
-# Seal the icon and plist together on macOS. This is local ad-hoc signing,
-# not notarization or a Developer ID release.
-if [ "$(uname -s)" = "Darwin" ]; then
-  codesign --force --sign - "dist/雀魂助手.app"
-  codesign --verify --strict "dist/雀魂助手.app"
+
+if [ "$target" != macos ]; then
+  add_resource dist/brand_windows_amd64.syso cmd/majsoul-assistant/brand_windows_amd64.syso
+  GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w -H=windowsgui" -o dist/majsoul-assistant-windows-amd64.exe ./cmd/majsoul-assistant
+  "${host_build[@]}" go run "$scripts/render-brand.go" verify-windows dist/majsoul-assistant-windows-amd64.exe
+  GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/majsoul-assistant-linux-amd64 ./cmd/majsoul-assistant
 fi

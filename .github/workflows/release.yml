@@ -1,51 +1,60 @@
 name: Release
+run-name: Windows and Linux · ${{ inputs.tag || github.ref_name }}
 on:
   push:
-    tags:
-      - 'v*'
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 已推送的版本标签，例如 v0.3.0
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
-  release:
-    runs-on: macos-15
+  cloud:
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
-    permissions:
-      contents: write
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GOWORK: "off"
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-      - name: Test
-        env:
-          CGO_ENABLED: '0'
-        run: |
-          go test -count=1 ./...
-          go vet ./...
-      - name: Package and verify
-        env:
-          TAG: ${{ github.ref_name }}
-        run: bash scripts/package-release.sh "$TAG"
-      - name: Publish verified files
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+      - name: Resolve exact release source
+        id: source
         run: |
           set -euo pipefail
-          if gh release view "$TAG" --json isDraft --jq '.isDraft' | grep -qx false; then
-            echo "Release $TAG is already public; not replacing assets."
-            exit 1
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          commit="$(git rev-parse --verify "refs/tags/$TAG^{commit}")"
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            test "$commit" = "$(git rev-parse HEAD)"
+          else
+            git merge-base --is-ancestor "$commit" HEAD
           fi
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --verify-tag --draft --title "雀魂助手 $TAG" --notes-file docs/release-notes.md
-          fi
-          gh release upload "$TAG" release/majsoul-assistant-"$TAG"-macos-arm64.zip release/majsoul-assistant-"$TAG"-windows-amd64.zip release/majsoul-assistant-"$TAG"-linux-amd64.tar.gz release/SHA256SUMS.txt --clobber
-          gh release edit "$TAG" --draft=false
+          mkdir -p .task/release
+          git show "$commit:go.mod" > .task/release/go.mod
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "dir=release/$TAG-${commit:0:12}" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .task/release/go.mod
+      - name: Test, package and verify Windows and Linux
+        run: bash scripts/package-release.sh "$TAG" cloud
+      - name: Store verified packages for the local publisher
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cloud-${{ env.TAG }}-${{ steps.source.outputs.commit }}
+          path: ${{ steps.source.outputs.dir }}/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7

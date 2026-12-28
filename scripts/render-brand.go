@@ -28,6 +28,9 @@ func main() {
 		check(err)
 		return
 	}
+	if len(os.Args) != 2 || (os.Args[1] != "all" && os.Args[1] != "macos" && os.Args[1] != "cloud") {
+		log.Fatal("expected all, macos or cloud")
+	}
 	data, err := os.ReadFile("internal/desktop/brand/logo.svg")
 	check(err)
 	mark, err := ui.ParseSVG(data)
@@ -62,6 +65,16 @@ func main() {
 		check(png.Encode(&b, drawMark(size)))
 		return b.Bytes()
 	}
+	check(os.WriteFile("dist/majsoul-assistant.png", raster(256), 0644))
+	if os.Args[1] != "cloud" {
+		macIcon(raster)
+	}
+	if os.Args[1] != "macos" {
+		windowsIcon(drawMark)
+	}
+}
+
+func macIcon(raster func(int) []byte) {
 	const resources = "dist/雀魂助手.app/Contents/Resources"
 	check(os.MkdirAll(resources, 0755))
 	var mac bytes.Buffer
@@ -79,7 +92,9 @@ func main() {
 	check(binary.Write(&file, binary.BigEndian, uint32(mac.Len()+8)))
 	file.Write(mac.Bytes())
 	check(os.WriteFile(filepath.Join(resources, "MajsoulAssistant.icns"), file.Bytes(), 0644))
-	check(os.WriteFile("dist/majsoul-assistant.png", raster(256), 0644))
+}
+
+func windowsIcon(drawMark func(int) image.Image) {
 	var pictures []image.Image
 	for _, size := range []int{16, 24, 32, 48, 64, 128, 256} {
 		pictures = append(pictures, drawMark(size))

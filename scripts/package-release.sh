@@ -6,7 +6,7 @@ root="$PWD"
 tag="${1:?用法: scripts/package-release.sh vX.Y.Z [macos|cloud]}"
 target="${2:-macos}"
 if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-  echo "无效版本：$tag（需要 vX.Y.Z）" >&2
+  echo "无效版本：${tag}（需要 vX.Y.Z）" >&2
   exit 1
 fi
 case "$target" in

@@ -42,11 +42,12 @@ type shopInfo struct {
 	Goods         []shelfItem `json:"goods"`
 	VerifiedStock int         `json:"verified_stock"`
 	stock         []stock
-	Balance       int `json:"balance"`
+	Balance       int  `json:"balance"`
+	BalanceKnown  bool `json:"balance_known"`
 }
 
 func readShop(ctx context.Context, r *reader) (any, error) {
-	if err := r.checkShop(ctx); err != nil {
+	if err := r.client.verifyShop(ctx); err != nil {
 		return nil, err
 	}
 	shop, err := r.client.Shop(ctx)
@@ -57,7 +58,8 @@ func readShop(ctx context.Context, r *reader) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := shopInfo{Goods: []shelfItem{}, Balance: r.account.Balance, stock: available}
+	w := r.client.Wallet()
+	out := shopInfo{Goods: []shelfItem{}, Balance: int(w.Copper), BalanceKnown: w.Known, stock: available}
 	for id, left := range shelf {
 		meta := shopGoods[id]
 		auto := slices.ContainsFunc(gifts[:], func(g gift) bool { return g.ID == id })

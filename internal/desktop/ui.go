@@ -56,6 +56,7 @@ const (
 // selection sends no requests.
 type desk struct {
 	m                  Manager
+	updates            *updateView
 	gallery            *galleryView
 	session            readSession
 	ctx                *ui.Context
@@ -91,7 +92,7 @@ type desk struct {
 	allCharacters   *ui.Signal[bool]
 }
 
-func deskView(m Manager, smoke bool) {
+func deskView(m Manager, smoke bool) *desk {
 	initial, err := m.settings()
 	cached := m.accountView()
 	have := !cached.Updated.IsZero()
@@ -102,6 +103,7 @@ func deskView(m Manager, smoke bool) {
 	lifetime, cancel := context.WithCancel(context.Background())
 	d := &desk{
 		gallery: newGallery(),
+		updates: newUpdateView(m),
 		m:       m, session: readSession{m: m}, ctx: ui.Current(), lifetime: lifetime, page: ui.NewSignal(homePage), back: ui.NewSignal(homePage),
 		account: ui.NewSignal(cached), refreshError: ui.NewSignal(""), connected: ui.NewSignal(have), editing: ui.NewSignal(!have),
 		email: ui.NewSignal(""), password: ui.NewSignal(""),
@@ -124,6 +126,7 @@ func deskView(m Manager, smoke bool) {
 	if !smoke {
 		d.syncLogin()
 		d.watchLocalState()
+		d.scheduleUpdateCheck()
 		if have {
 			// Delay only long enough to coalesce a navigation click at startup.
 			d.stopPending = d.ctx.After(220*time.Millisecond, func() {
@@ -138,6 +141,7 @@ func deskView(m Manager, smoke bool) {
 	// Workers signal completion before posting, never waiting for the UI.
 	ui.OnCleanup(func() {
 		cancel()
+		d.updates.close()
 		d.gallery.close()
 		d.unscheduleRead()
 		if d.hideNotice != nil {
@@ -149,11 +153,13 @@ func deskView(m Manager, smoke bool) {
 		d.session.close()
 	})
 	d.render()
+	return d
 }
 
 func (d *desk) render() {
 	size := d.ctx.Size()
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(ink), s.TextColor(cream)).Children(func() {
+		d.updateDialog()
 		ui.Shortcut(0, ui.KeyEscape, d.escape)
 		ui.DynamicOn(d.page.Get, func(p page) {
 			if p == homePage {
@@ -259,11 +265,12 @@ func (d *desk) syncAccount() {
 	if next.Updated != prev.Updated {
 		d.refreshError.Set("")
 	}
-	if next.Balance != prev.Balance {
+	walletChanged := next.Balance != prev.Balance || next.BalanceKnown != prev.BalanceKnown
+	if walletChanged {
 		d.results[keyShop].Set(nil)
 		d.results[keyBag].Set(nil)
 	}
-	if next.Balance != prev.Balance || next.Claimed != prev.Claimed || next.Playing != prev.Playing || next.Four != prev.Four || next.Three != prev.Three {
+	if walletChanged || next.Claimed != prev.Claimed || next.Playing != prev.Playing || next.GameKnown != prev.GameKnown || next.Four != prev.Four || next.Three != prev.Three {
 		d.results[keyRevive].Set(nil)
 	}
 	d.account.Set(next)
@@ -282,7 +289,11 @@ func scheduledEntries(m Manager) ([]Entry, error) {
 }
 
 func lastRun(m Manager) Entry {
-	if entries, err := scheduledEntries(m); err == nil && len(entries) > 0 {
+	entries, err := scheduledEntries(m)
+	if err != nil {
+		return Entry{Text: errHistoryRead.Error()}
+	}
+	if len(entries) > 0 {
 		return entries[0]
 	}
 	return Entry{}
@@ -590,6 +601,13 @@ func (d *desk) startRead(list string, automatic bool) {
 	})
 }
 
+func balanceText(value int, known bool) string {
+	if !known {
+		return "—"
+	}
+	return formatCoins(value)
+}
+
 func formatCoins(v int) string {
 	str := fmt.Sprint(v)
 	digits := strings.TrimPrefix(str, "-")
@@ -609,5 +627,5 @@ func claimLabel(v AccountView, now time.Time) string {
 	if !currentReviveDay(v.ReviveChecked, now) {
 		return "待刷新"
 	}
-	return describeRevive(v.Claimed, v.Playing, max(v.Four.tier(), v.Three.tier()), v.Balance).brief
+	return v.coins().describe().brief
 }

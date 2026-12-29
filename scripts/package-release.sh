@@ -3,8 +3,16 @@ set -euo pipefail
 scripts="$(cd -- "$(dirname -- "$0")" && pwd -P)"
 cd -- "$scripts/.."
 root="$PWD"
-tag="${1:?用法: scripts/package-release.sh vX.Y.Z [macos|cloud]}"
+source "$scripts/release-files.sh"
+tag="${1:?用法: scripts/package-release.sh vX.Y.Z [macos [--archive]|cloud]}"
 target="${2:-macos}"
+purpose=archive
+if [ "$target" = macos ] && [ "$#" -le 2 ]; then
+  purpose=check
+elif [ "$#" -gt 2 ] && ! [[ "$#" -eq 3 && "$target" = macos && "$3" = --archive ]]; then
+  echo '参数错误，仅 Mac 正式归档使用 --archive。' >&2
+  exit 1
+fi
 if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
   echo "无效版本：${tag}（需要 vX.Y.Z）" >&2
   exit 1
@@ -18,8 +26,7 @@ case "$target" in
 esac
 commit="$(git rev-parse --verify "refs/tags/$tag^{commit}")"
 prefix="majsoul-assistant-$tag"
-out="$root/release/$tag-${commit:0:12}"
-mkdir -p "$root/.task" "$out"
+mkdir -p "$root/.task"
 stage="$(mktemp -d "$root/.task/package.XXXXXXXX")"
 trap 'rm -rf -- "$stage"' EXIT
 # A detached, clean clone keeps local settings, ignored resources and sibling SDKs out.
@@ -33,18 +40,8 @@ go mod verify
 if [ "$target" = macos ]; then
   CGO_ENABLED=1 go test -race -count=1 ./...
 fi
-MAJSOUL_LOCAL_ICON="$PWD/packaging/brand/ichihime.png" bash "$scripts/build.sh" "$target" "$PWD"
+MAJSOUL_RELEASE_TAG="$tag" MAJSOUL_LOCAL_ICON="$PWD/packaging/brand/ichihime.png" bash "$scripts/build.sh" "$target" "$PWD"
 test -z "$(git status --porcelain)"
-
-check_binary() {
-  local info
-  info="$(go version -m "$1")"
-  grep -Fq $'mod\tgithub.com/yueli-games/majsoul-assistant\t'"$tag"$'\t' <<<"$info"
-  grep -Fqx $'\tbuild\t'"vcs.revision=$commit" <<<"$info"
-  grep -Fqx $'\tbuild\tvcs.modified=false' <<<"$info"
-  grep -Fqx $'\tbuild\t'"GOOS=$2" <<<"$info"
-  grep -Fqx $'\tbuild\t'"GOARCH=$3" <<<"$info"
-}
 
 docs=(LICENSE README.md packaging/brand/{ichihime.png,NOTICE.md} docs/{tools.md,behavior.md} docs/screenshots/{home-v03.jpg,fixed-v03.jpg})
 for platform in "${platforms[@]}"; do
@@ -56,7 +53,7 @@ for platform in "${platforms[@]}"; do
 done
 
 if [ "$target" = macos ]; then
-  files=("$prefix-macos-arm64.zip")
+  files=("$prefix-macos-arm64.zip" "$prefix-update-darwin-arm64.tar.gz")
   app="$stage/macos/雀魂助手.app"
   ditto dist/雀魂助手.app "$app"
   plutil -replace CFBundleShortVersionString -string "${tag#v}" "$app/Contents/Info.plist"
@@ -78,8 +75,10 @@ if [ "$target" = macos ]; then
   mkdir "$stage/home"
   HOME="$stage/home" "$binary" --tools >/dev/null
   HOME="$stage/home" "$binary" --window-smoke
+  pack_update "$stage/check-macos" 雀魂助手.app "$stage/${files[1]}" "$stage/update-darwin"
+  codesign --verify --strict --deep "$stage/update-darwin/雀魂助手.app"
 else
-  files=("$prefix-windows-amd64.zip" "$prefix-linux-amd64.tar.gz")
+  files=("$prefix-windows-amd64.zip" "$prefix-linux-amd64.tar.gz" "$prefix-update-windows-amd64.tar.gz" "$prefix-update-linux-amd64.tar.gz")
   cp dist/majsoul-assistant-windows-amd64.exe "$stage/windows/majsoul-assistant.exe"
   install -m 755 dist/majsoul-assistant-linux-amd64 "$stage/linux/majsoul-assistant"
   (cd "$stage/windows" && zip -q -r "$stage/${files[0]}" .)
@@ -90,6 +89,9 @@ else
   go run "$scripts/render-brand.go" verify-windows "$stage/check-windows/majsoul-assistant.exe"
   test -x "$stage/check-linux/majsoul-assistant"
   check_binary "$stage/check-linux/majsoul-assistant" linux amd64
+  pack_update "$stage/check-windows" majsoul-assistant.exe "$stage/${files[2]}" "$stage/update-windows"
+  pack_update "$stage/check-linux" majsoul-assistant "$stage/${files[3]}" "$stage/update-linux"
+  test -x "$stage/update-linux/majsoul-assistant"
   if [ "$(uname -s)" = Linux ]; then
     "$stage/check-linux/majsoul-assistant" --tools >/dev/null
   fi
@@ -103,5 +105,6 @@ done
 cd "$stage"
 shasum -a 256 "${files[@]}" > "SHA256SUMS-$target.txt"
 shasum -a 256 -c "SHA256SUMS-$target.txt"
-mv -f "${files[@]}" "SHA256SUMS-$target.txt" "$out/"
+out="$(package_destination "$root/release" "$tag-${commit:0:12}" "$purpose")"
+preserve_files "$out" "${files[@]}" "SHA256SUMS-$target.txt"
 printf '%s · %s · %s\n' "$commit" "$target" "$out"

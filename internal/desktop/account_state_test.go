@@ -61,7 +61,12 @@ func TestPauseReportsCleanupFailureWithoutReenabling(t *testing.T) {
 }
 func TestAccountCardAndStopButton(t *testing.T) {
 	m := Manager{t.TempDir()}
-	m.cacheAccount(Snapshot{Nickname: "样例昵称", AvatarID: 400101, Balance: 25791, Claimed: true})
+	account := testAccount(25791)
+	account.Nickname, account.Claimed = "样例昵称", true
+	account.AvatarID = 400101
+	if err := m.cacheAccount(account); err != nil {
+		t.Fatal(err)
+	}
 	if e := jsonSave(filepath.Join(m.Dir, "desktop-settings.json"), Settings{Mode: "fixed", Start: "02:00", Enabled: true}); e != nil {
 		t.Fatal(e)
 	}
@@ -116,11 +121,12 @@ func TestManualRunRequiresUnchangedAccountAndSettings(t *testing.T) {
 	if err == nil || q.blocked != nil {
 		t.Fatal("did not respect active task")
 	}
+	base := s
 	s.AutoBuyGifts = true
 	if err := m.checkManual(s, info); err == nil {
 		t.Fatal("accepted unsaved settings")
 	}
-	if err := m.save(s); err != nil {
+	if _, err := m.save(base, s); err != nil {
 		t.Fatal(err)
 	}
 	s, err = m.settings()

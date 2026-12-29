@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"errors"
+	"maps"
 
 	"github.com/yueli-games/majsoul-go"
 )
@@ -96,22 +97,47 @@ func nextGift(spend int, items []stock) (stock, error) {
 	return stock{}, errGiftStock
 }
 
-func lowerBalance(s Snapshot, spend int, inventory func() ([]stock, error), buyOne func(gift, Snapshot) (Snapshot, error)) (Snapshot, int, error) {
+// The only permissible change between consecutive orders is one unit of
+// the purchased listing. A sold-out listing may be omitted. A restock,
+// unrelated purchase, or change of shelf invalidates the remaining plan.
+type orderShelf struct {
+	left       map[uint64]int
+	free, paid majsoul.RefreshCount
+}
+
+func (old orderShelf) confirms(id uint64, next orderShelf) bool {
+	if old.free != next.free || old.paid != next.paid || old.left[id] < 1 {
+		return false
+	}
+	old.left = maps.Clone(old.left)
+	old.left[id]--
+	if _, ok := next.left[id]; !ok && old.left[id] == 0 {
+		delete(old.left, id)
+	}
+	return maps.Equal(old.left, next.left)
+}
+
+func lowerBalance(s Snapshot, spend int, inventory func() (majsoul.Shop, error), buyOne func(gift, Snapshot) (Snapshot, error)) (Snapshot, int, error) {
 	bought := 0
+	var last orderShelf
 	var previous stock
 	for spend > 0 {
-		if s.Claimed || s.Playing || s.Rank != 4 {
+		if !s.coins().canPlan() {
 			return s, bought, errors.New("当前领取条件变化，不再购买")
 		}
-		items, err := inventory()
+		shop, err := inventory()
 		if err != nil {
 			return s, bought, err
 		}
-		for _, row := range items {
-			if row.Gift.ID == previous.Gift.ID && row.Left >= previous.Left {
-				return s, bought, errors.New("购买后库存未减少，停止购买")
-			}
+		left, items, err := checkedShelf(shop)
+		if err != nil {
+			return s, bought, err
 		}
+		current := orderShelf{left, shop.FreeRefresh, shop.PaidRefresh}
+		if bought > 0 && !last.confirms(previous.Gift.ID, current) {
+			return s, bought, errors.New("购买后货架变化与订单不符，已停止，请在游戏内核对")
+		}
+		last = current
 		previous, err = nextGift(spend, items)
 		if err != nil {
 			return s, bought, err

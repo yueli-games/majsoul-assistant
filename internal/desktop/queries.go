@@ -3,7 +3,6 @@ package desktop
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -75,11 +74,15 @@ func selectTools(list string) ([]toolSpec, error) {
 	return plan, nil
 }
 
-// A tool can only read the signed-in account. Neither actions nor arbitrary
-// service calls are available through this interface.
+// Tools share the same read-only state checks used before a transaction.
 type toolClient interface {
 	ticketReader
-	ReviveCoin(context.Context) (majsoul.ReviveCoin, error)
+	rewardReader
+	verifyShop(context.Context) error
+	collectionReader
+}
+
+type collectionReader interface {
 	Records(context.Context, uint32, uint32) (majsoul.Records, error)
 	RankStats(context.Context) (majsoul.RankStats, error)
 	Favorites(context.Context) (majsoul.Favorites, error)
@@ -93,10 +96,11 @@ type toolClient interface {
 }
 
 type reader struct {
-	account    Snapshot
-	client     toolClient
-	checkShop  func(context.Context) error
-	balanceErr error
+	account       Snapshot
+	client        toolClient
+	manager       Manager
+	publishRevive func(Snapshot) error
+	balanceErr    error
 }
 
 func ids64(values []uint32) []uint64 {
@@ -115,11 +119,13 @@ type queryResult struct {
 }
 
 type queryReport struct {
-	Balance int           `json:"balance"`
-	Four    Level         `json:"four"`
-	Three   Level         `json:"three"`
-	Playing bool          `json:"playing"`
-	Results []queryResult `json:"results"`
+	Balance      int           `json:"balance"`
+	BalanceKnown bool          `json:"balance_known"`
+	Four         Level         `json:"four"`
+	Three        Level         `json:"three"`
+	Playing      bool          `json:"playing"`
+	GameKnown    bool          `json:"game_known"`
+	Results      []queryResult `json:"results"`
 }
 
 // Hold the cross-process lock during requests only, never between tab clicks.
@@ -136,13 +142,6 @@ func (q *readSession) query(ctx context.Context, plan []toolSpec, automatic bool
 	needs := slices.ContainsFunc(plan, func(t toolSpec) bool { return needsBalance(t.Key) })
 	err := q.read(ctx, mode, needs, func(ctx context.Context, r *reader) {
 		report = r.collect(ctx, plan, func() bool { return q.client.Err() != nil }, func(v queryResult) {
-			if coins, ok := v.Data.(coinInfo); ok {
-				// A new revive reply does not renew the profile's age.
-				q.account.Claimed = coins.Claimed
-				view := q.account.view(q.profileAt)
-				view.ReviveChecked = v.Checked
-				_ = q.m.saveAccountView(view)
-			}
 			if onResult != nil {
 				onResult(q.account.accountID, v)
 			}
@@ -152,8 +151,7 @@ func (q *readSession) query(ctx context.Context, plan []toolSpec, automatic bool
 }
 
 func (r *reader) collect(ctx context.Context, plan []toolSpec, broken func() bool, emit func(queryResult)) *queryReport {
-	a := r.account
-	out := &queryReport{Balance: a.Balance, Four: a.Four, Three: a.Three, Playing: a.Playing}
+	out := &queryReport{}
 	for _, spec := range plan {
 		result := queryResult{Tool: spec.Key}
 		switch {
@@ -175,57 +173,11 @@ func (r *reader) collect(ctx context.Context, plan []toolSpec, broken func() boo
 		out.Results = append(out.Results, result)
 		emit(result)
 	}
-	return out
-}
-
-type coinInfo struct {
-	Balance               int    `json:"balance"`
-	Four                  Level  `json:"four"`
-	Three                 Level  `json:"three"`
-	Claimed               bool   `json:"claimed"`
-	EligibleWithoutBuying bool   `json:"eligible_without_buying"`
-	Status                string `json:"status"`
-	playing               bool
-}
-
-func readCoins(ctx context.Context, r *reader) (any, error) {
-	revive, err := r.client.ReviveCoin(ctx)
-	if err != nil {
-		return nil, err
-	}
 	a := r.account
-	a.Claimed = revive.Claimed
-	return a.coins(), nil
-}
-
-func (a Snapshot) coins() coinInfo {
-	state := describeRevive(a.Claimed, a.Playing, a.Rank, a.Balance)
-	return coinInfo{Claimed: a.Claimed, playing: a.Playing, Balance: a.Balance, Four: a.Four, Three: a.Three,
-		Status: state.detail, EligibleWithoutBuying: state.eligible}
-}
-
-const rewardClaimed = "已领取"
-
-// Use the same eligibility rules on the home plaque and the read-only tool.
-// A balance update can change the outcome without another revive query.
-type reviveStatus struct {
-	brief, detail string
-	eligible      bool
-}
-
-func describeRevive(claimed, playing bool, rank, balance int) reviveStatus {
-	switch {
-	case claimed:
-		return reviveStatus{brief: rewardClaimed, detail: rewardClaimed}
-	case playing:
-		return reviveStatus{brief: "对局中", detail: "对局未结束"}
-	case rank != 4:
-		return reviveStatus{brief: "段位不符", detail: "当前段位不支持自动领取"}
-	case balance >= amount:
-		return reviveStatus{brief: "待领", detail: fmt.Sprintf("还需减少 %s 铜币", formatCoins(balance-amount+1))}
-	default:
-		return reviveStatus{brief: "待领", detail: "可直接领取", eligible: true}
-	}
+	out.Balance, out.BalanceKnown = a.balance(), a.wallet.Known
+	out.Four, out.Three = a.Four, a.Three
+	out.Playing, out.GameKnown = a.Game == majsoul.GamePlaying, a.Game != majsoul.GameUncertain
+	return out
 }
 
 type ticketInfo struct {

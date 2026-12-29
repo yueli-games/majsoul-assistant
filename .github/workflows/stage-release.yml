@@ -19,6 +19,10 @@ on:
         description: Mac 安装包 SHA-256
         type: string
         required: true
+      mac_update_sha:
+        description: Mac 在线更新包 SHA-256
+        type: string
+        required: false
       verify_only:
         description: 只核验已公开附件
         type: boolean
@@ -38,9 +42,11 @@ env:
   BUILD_RUN: ${{ inputs.build_run }}
   RELEASE_ID: ${{ inputs.release_id }}
   MAC_SHA: ${{ inputs.mac_sha }}
+  MAC_UPDATE_SHA: ${{ inputs.mac_update_sha }}
 
 jobs:
   verify:
+    name: Verify release assets on Ubuntu
     if: github.ref == 'refs/heads/main' && inputs.verify_only
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -53,6 +59,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
   upload:
+    name: Upload Windows, Linux and checksums on Ubuntu
     if: github.ref == 'refs/heads/main' && !inputs.verify_only
     runs-on: ubuntu-24.04
     timeout-minutes: 10

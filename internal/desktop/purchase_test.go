@@ -10,6 +10,11 @@ import (
 	"github.com/yueli-games/majsoul-go"
 )
 
+func testAccount(balance int) Snapshot {
+	f := rewardFixture{profile: testProfile(uint32(balance))}
+	return fromProfile(f.profile, majsoul.GameIdle, f.Wallet())
+}
+
 func TestPlannedGiftsUsesGiftPriceNotClaimThreshold(t *testing.T) {
 	for _, v := range [][2]int{{0, 0}, {14999, 0}, {15000, 1}, {16000, 1}, {17999, 1}, {18000, 1}, {29999, 1}, {30000, 2}, {31000, 2}, {34000, 2}, {44000, 2}, {45000, 3}} {
 		spend, err := giftSpend(v[0], giftDailyLimit)
@@ -31,8 +36,8 @@ func TestSpendUntilBelowGiftPriceWithPreflight(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		snap, n, e := lowerBalance(Snapshot{Balance: balance, Rank: 4}, spend, func() ([]stock, error) {
-			return []stock{{gift{ID: 4, Item: 303041, Price: greenPrice, Limit: 4}, left}}, nil
+		snap, n, e := lowerBalance(testAccount(balance), spend, func() (majsoul.Shop, error) {
+			return majsoul.Shop{Goods: []majsoul.Good{{ID: 4, Bought: uint32(4 - left)}}}, nil
 		}, func(g gift, _ Snapshot) (Snapshot, error) {
 			if g.ID != 4 {
 				t.Fatal(g)
@@ -40,17 +45,17 @@ func TestSpendUntilBelowGiftPriceWithPreflight(t *testing.T) {
 			requests++
 			left--
 			balance -= greenPrice
-			return Snapshot{Balance: balance, Rank: 4}, nil
+			return testAccount(balance), nil
 		})
-		if n != tc.wantBuys || requests != tc.wantBuys || snap.Balance != tc.wantBalance || (e != nil) != tc.err {
+		if n != tc.wantBuys || requests != tc.wantBuys || snap.balance() != tc.wantBalance || (e != nil) != tc.err {
 			t.Fatalf("%+v: got %+v %d %d %v", tc, snap, n, requests, e)
 		}
 	}
 }
 func TestBuyStopsOnUnknown(t *testing.T) {
 	requests := 0
-	_, n, e := lowerBalance(Snapshot{Balance: 34000, Rank: 4}, 30000, func() ([]stock, error) {
-		return []stock{{gift{ID: 4, Item: 303041, Price: greenPrice, Limit: 4}, 4}}, nil
+	_, n, e := lowerBalance(testAccount(34000), 30000, func() (majsoul.Shop, error) {
+		return majsoul.Shop{Goods: []majsoul.Good{{ID: 4}}}, nil
 	}, func(g gift, _ Snapshot) (Snapshot, error) { requests++; return Snapshot{}, errors.New("连接中断") })
 	if n != 0 || requests != 1 || e == nil || !strings.Contains(e.Error(), "连接中断") {
 		t.Fatal(n, requests, e)
@@ -58,30 +63,31 @@ func TestBuyStopsOnUnknown(t *testing.T) {
 }
 
 func TestGiftPurchaseStopsOnStaleShelf(t *testing.T) {
-	_, available, err := checkedShelf(majsoul.Shop{Goods: []majsoul.Good{{ID: 12, Bought: 1}, {ID: 4}}})
+	shop := majsoul.Shop{Goods: []majsoul.Good{{ID: 12, Bought: 1}, {ID: 4}}}
+	_, _, err := checkedShelf(shop)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := Snapshot{Balance: 119000, Rank: 4}
+	s := testAccount(119000)
 	requests := 0
-	_, n, err := lowerBalance(s, 105000, func() ([]stock, error) { return available, nil }, func(g gift, _ Snapshot) (Snapshot, error) {
+	_, n, err := lowerBalance(s, 105000, func() (majsoul.Shop, error) { return shop, nil }, func(g gift, _ Snapshot) (Snapshot, error) {
 		requests++
-		s.Balance -= g.Price
+		s.wallet.Copper -= uint32(g.Price)
 		return s, nil
 	})
-	if err == nil || requests != 1 || n != 1 || s.Balance != 44000 {
-		t.Fatal(requests, n, s.Balance, err)
+	if err == nil || requests != 1 || n != 1 || s.balance() != 44000 {
+		t.Fatal(requests, n, s.balance(), err)
 	}
 }
 
 func TestHomeShowsClaimStateWithoutEstimatingOrders(t *testing.T) {
 	now := time.Now()
-	a := Snapshot{Rank: 4, Four: Level{ID: 10401}, Balance: 44000}
+	a := testAccount(44000)
 	if a.coins().EligibleWithoutBuying {
 		t.Fatal("wallet is too high to claim directly")
 	}
 	status := claimLabel(a.view(now), now)
-	a.Balance = 12000
+	a.wallet.Copper = 12000
 	if !a.coins().EligibleWithoutBuying || status == "" || claimLabel(a.view(now), now) != status {
 		t.Fatal("home status should be independent of the order size")
 	}
@@ -89,11 +95,11 @@ func TestHomeShowsClaimStateWithoutEstimatingOrders(t *testing.T) {
 	if claimLabel(a.view(now), now) != rewardClaimed {
 		t.Fatal("missing confirmed claim")
 	}
-	a.Claimed, a.Playing = false, true
+	a.Claimed, a.Game = false, majsoul.GamePlaying
 	if claimLabel(a.view(now), now) == status {
 		t.Fatal("missing game in progress")
 	}
-	a.Playing, a.Four.ID = false, 10301
+	a.Game, a.Four.ID = majsoul.GameIdle, 10301
 	if claimLabel(a.view(now), now) == status {
 		t.Fatal("missing rank restriction")
 	}

@@ -64,7 +64,11 @@ func TestSettingsSaveHasFixedFooter(t *testing.T) {
 }
 func TestAccountDoesNotEchoManualResultAndNoticeDismisses(t *testing.T) {
 	m := Manager{t.TempDir()}
-	m.cacheAccount(Snapshot{Nickname: "假测试账号", Balance: 25791, Claimed: true})
+	account := testAccount(25791)
+	account.Nickname, account.Claimed = "假测试账号", true
+	if err := m.cacheAccount(account); err != nil {
+		t.Fatal(err)
+	}
 	if e := m.log("余额 25791 铜币 · 今天已领取", true); e != nil {
 		t.Fatal(e)
 	}

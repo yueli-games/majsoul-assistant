@@ -10,6 +10,19 @@ import (
 	"github.com/yueli-games/majsoul-go"
 )
 
+// Keep the credential boundary separate from an already authenticated
+// connection. Both entry points use the same typed services and shop checks.
+type gameConnection interface {
+	toolClient
+	rewardClient
+	Close() error
+	Done() <-chan struct{}
+	Err() error
+	BalanceChanges() <-chan struct{}
+}
+
+type sdkConnection struct{ *majsoul.Client }
+
 // The window serializes its queries and explicit reward execution on one socket.
 // The idle timer only closes the exact socket it was created for. It never
 // accesses mutable session state or holds the scheduler's account lock.
@@ -17,7 +30,7 @@ const idleReadTimeout = 2 * time.Minute
 
 type readSession struct {
 	m         Manager
-	client    *majsoul.Client
+	client    gameConnection
 	account   Snapshot
 	profileAt time.Time
 	identity  os.FileInfo
@@ -137,8 +150,15 @@ func (q *readSession) read(ctx context.Context, mode readMode, needBalance bool,
 		return err
 	}
 	defer q.park()
-	r := reader{client: q.client, checkShop: verifyShop}
-	refresh := reused && needBalance && (mode != automaticRead || !q.freshProfile(q.m.accountView(), time.Now()))
+	r := reader{client: q.client, manager: q.m}
+	r.publishRevive = func(s Snapshot) error {
+		// A new revive reply does not renew the profile's age.
+		q.account = s
+		view := s.view(q.profileAt)
+		view.ReviveChecked = time.Now()
+		return q.m.saveAccountView(view)
+	}
+	refresh := needBalance && (!q.account.wallet.Known || reused && (mode != automaticRead || !q.freshProfile(q.m.accountView(), time.Now())))
 	if refresh {
 		q.profileAt = time.Time{}
 		fresh, e := fetchOwnAccount(ctx, q.client, q.account)
@@ -149,7 +169,10 @@ func (q *readSession) read(ctx context.Context, mode readMode, needBalance bool,
 	}
 	if (!reused || refresh) && r.balanceErr == nil {
 		q.profileAt = time.Now()
-		r.balanceErr = q.m.cacheProfile(q.account, q.profileAt)
+		if err := q.m.cacheProfile(q.account, q.profileAt); err != nil {
+			q.profileAt = time.Time{}
+			return err
+		}
 	}
 	if use == nil {
 		return r.balanceErr

@@ -19,7 +19,19 @@ func currentReviveDay(checked, now time.Time) bool {
 }
 
 func (t ticketInfo) current(checked, now time.Time) bool {
-	return majsoul.SameGameDay(checked, now) && (!t.Active || uint64(now.Unix()) < t.Expires)
+	if checked.IsZero() {
+		return false
+	}
+	elapsed := now.Round(0).Sub(checked.Round(0))
+	if elapsed < 0 || (elapsed-now.Sub(checked)).Abs() > time.Second {
+		return false
+	}
+	if t.ServerTime == 0 {
+		return !t.Active && !t.Claimed && t.Expires == 0
+	}
+	server := time.Unix(int64(t.ServerTime), 0)
+	current := server.Add(elapsed)
+	return majsoul.SameGameDay(server, current) && (!t.Active || uint64(current.Unix()) < t.Expires)
 }
 
 // Called on the window thread when dispatching an automatic read, including
@@ -34,10 +46,12 @@ func (d *desk) cached(spec toolSpec, now time.Time) bool {
 	}
 	switch data := r.Data.(type) {
 	case coinInfo:
-		return currentReviveDay(r.Checked, now)
+		return data.BalanceKnown && data.GameKnown && !data.Four.Stale && !data.Three.Stale && currentReviveDay(r.Checked, now)
 	case ticketInfo:
 		return data.current(r.Checked, now)
-	case taskInfo, shopInfo, characterInfo:
+	case shopInfo:
+		return data.BalanceKnown && majsoul.SameGameDay(r.Checked, now)
+	case taskInfo, characterInfo:
 		return majsoul.SameGameDay(r.Checked, now)
 	case mailSummary:
 		for _, item := range data.Pending {

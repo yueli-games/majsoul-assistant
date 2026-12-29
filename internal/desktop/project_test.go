@@ -49,7 +49,11 @@ func TestDiskConfigStrictAndDoesNotExpire(t *testing.T) {
 }
 func TestScheduleHistoryDetails(t *testing.T) {
 	m := Manager{t.TempDir()}
-	m.cacheAccount(Snapshot{Nickname: "示例玩家", Balance: 25791, Claimed: true})
+	account := testAccount(25791)
+	account.Nickname, account.Claimed = "示例玩家", true
+	if err := m.cacheAccount(account); err != nil {
+		t.Fatal(err)
+	}
 	const result = "今天已经领取，未操作"
 	if e := m.log(result, true); e != nil {
 		t.Fatal(e)

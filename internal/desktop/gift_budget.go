@@ -13,7 +13,7 @@ import (
 	"github.com/yueli-games/majsoul-go"
 )
 
-// Both the scheduler and the window hold claim.lock across the entire
+// Both the scheduler and the window hold the account lock across the entire
 // read/reserve/verify sequence. Schedule changes never reset this ledger.
 type giftUsage struct {
 	Checked time.Time
@@ -24,6 +24,14 @@ type giftUsage struct {
 type giftBudget struct {
 	path string
 	giftUsage
+}
+
+func (m Manager) allowance(id uint64, now time.Time) giftAllowance {
+	b, err := m.giftBudget(id, now)
+	if err != nil {
+		return giftAllowance{blocked: err}
+	}
+	return giftAllowance{known: true, remaining: giftDailyLimit - b.Spent}
 }
 
 func (m Manager) giftBudget(accountID uint64, now time.Time) (*giftBudget, error) {
@@ -65,6 +73,27 @@ func (b *giftBudget) reserve(price int, now time.Time) error {
 	if err := jsonSave(b.path, b.giftUsage); err != nil {
 		return errors.New("无法记录礼物额度，未下单，请检查本机存储空间")
 	}
+	return nil
+}
+
+// Only a local veto before dispatch can release a reservation. A timeout,
+// disconnect or missing receipt leaves Pending intact, including on restart.
+func (b *giftBudget) cancelUnsent() error {
+	if b.Pending == 0 {
+		return errors.New("未找到本次预留的礼物额度")
+	}
+	cleared := b.giftUsage
+	cleared.Pending = 0
+	var err error
+	if cleared.Spent == 0 {
+		err = os.Remove(b.path)
+	} else {
+		err = jsonSave(b.path, cleared)
+	}
+	if err != nil {
+		return errors.New("本笔未发送，预留额度未能解除，请检查本机存储")
+	}
+	b.giftUsage = cleared
 	return nil
 }
 

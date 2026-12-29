@@ -39,7 +39,7 @@
 
 桌面和命令行共用 [majsoul-go](https://github.com/yueli-games/majsoul-go) 的只读查询。表中的方法名可在 [SDK 接口索引](https://github.com/yueli-games/majsoul-go/blob/main/docs/api.md) 中查到验证状态。
 
-新连接从登录回执取得余额。SDK 依次处理该连接上的 `NotifyAccountUpdate` 铜币变动（编号 `100002`，取 `final`）和本人资料中的 `gold`。资料省略 `gold` 时沿用服务器上一次报告的余额，明确返回 0 时清零。复用连接打开复活币或杂货屋可共用刚核实的余额。余额过期、手动刷新这两页或点击「刷新全部」时调用 `fetchAccountInfo`，同一批次只读一次。账户编号不匹配时保留上次的金额并停止涉及余额的查询。
+新连接从登录回执取得余额。SDK 依次处理该连接上的 `NotifyAccountUpdate` 铜币变动（编号 `100002`，取 `final`）和本人资料中的 `gold`。资料省略 `gold` 时沿用服务器上一次报告的余额，明确返回 0 时清零。没有可靠余额时，`balance_known` 为 `false`，不可使用 `balance` 判断资格。复用连接打开复活币或杂货屋可共用刚核实的余额。余额过期、手动刷新这两页或点击「刷新全部」时调用 `fetchAccountInfo`，同一批次只读一次。账户编号不匹配时保留上次的金额并停止涉及余额的查询。
 
 | 名称 | 工具 | 方法 | 返回内容与范围 |
 | --- | --- | --- | --- |
@@ -53,12 +53,12 @@
 | `achievements` | 成就 | `fetchAchievement` | 仅列已达成的成就，按时间倒序排列。 |
 | `mail` | 邮件 | `fetchMailInfo` | 邮件总数和未领取附件的栏数、创建与到期时间。不保留标题、正文或附件内容。 |
 | `friends` | 友人 | `fetchFriendList` | 名额、在线、对局中及状态可用人数，不保留名单、备注或友人对局编号。 |
-| `revive` | 复活币 | `fetchReviveCoinInfo` | 当前余额、段位、今日领取状态和不购买礼物时的资格判断。 |
+| `revive` | 复活币 | `fetchReviveCoinInfo`、`fetchGamingInfo` | 每批次核实一次对局状态。已启用自动购买且需要核算礼物额度时还会查询 `fetchServerTime`，不下单。 |
 | `month` | 月卡 | `fetchMonthTicketInfo`、`fetchServerTime` | 开运御守有效期和本游戏日领取状态。有有效期时读取服务器时间。 |
 
 ## 如何读结果
 
-- 顶层的 `balance`、`four`、`three`、`playing` 来自登录回执。`results` 按指定顺序返回各项的 `tool` 和 `checked` 时间戳。成功项含 `data`，失败项含 `error`。以 `_unix` 结尾的时间以秒计，窗口按本机时区显示。
+- 顶层的 `balance`、`four`、`three`、`playing` 反映本批次读取的状态。`game_known` 为 `false` 时不能认定已离开对局。`stale` 为 `true` 的段位仅供查看。`results` 按指定顺序返回各项的 `tool` 和 `checked` 时间戳。成功项含 `data`，失败项含 `error`。以 `_unix` 结尾的时间以秒计，窗口按本机时区显示。
 - 对局页先取同一批最近记录，再筛选三麻或四麻。平均顺位按有效对局计算。一位率为一位场数除以有效场数。牌谱的 `grading_score` 保留协议原始有符号数值，魂天分在窗口换算为小数显示。
 - 段位战绩由服务器单独汇总。立直率与副露率以该模式总局数为分母。缺少分母或顺位合计与场数不符时用「—」表示无法计算。
 - 窗口逐项显示结果，查询中可以先打开已完成的工具。取消后保留已返回的结果，未完成的工具保持上次查询状态。普通单项错误不影响后续查询。连接中断或用户取消后不再发送其余请求，不自动重登。
@@ -79,9 +79,11 @@
 
 登录、网关、版本检查、消息收发和协议解析由 SDK 负责。助手保留本机凭据存储、页面缓存、中文名称与价格表、定时计划和领取条件。升级协议时在 `go.mod` 锁定经过验证的 SDK 提交，运行 `go mod tidy` 并复查杂货屋商品表指纹。离线运行 `go test ./...` 可验证查询输出、缓存、领取条件和异常中止流程。
 
+月卡按[已核对的月卡配置](https://github.com/4n3u/MajsoulData/blob/6fd3db7c667eed336aa8572f29d4ce6e3c43b37c/data/tables/mall/month_ticket.json)验证资源编号 `100001` 和每日 60 辉玉。查询状态可以省略商品编号。若领取时间不在两次服务器时间之间，或领取内容、有效期不符，助手会暂停后续操作。页面以服务器时间加查询后的经过时间判断是否跨过北京时间 05:00。
+
 `--status` 只查询余额与复活币。首页「立即执行」和定时任务通过 SDK 单独授权 `gainReviveCoin`，开启自动购买时再授权 `buyFromZHP`，开启月卡顺领时再授权 `payMonthTicket`。每次写入前，手动执行会检查账户和已保存的设置，定时任务会复查定时开关。收到成功回执后，在同一连接依次查询 `fetchReviveCoinInfo`、`fetchGamingInfo` 和 `fetchAccountInfo`，以便将核对期间收到的铜币变动计入余额。核验失败或断线时停止，不重新登录或自动重发交易。
 
-复活币的只读接口 `fetchReviveCoinInfo` 只返回是否领过。领取接口 `gainReviveCoin` 明确返回 2001 表示今日已领，2002 表示游戏内余额不满足条件。两种情况都不重发，也不会计为本次领到 18,000 铜币。其他接口的同号错误、未知拒绝和断线仍按失败处理。含义可对照 4.0.52 [错误码表](https://github.com/4n3u/MajsoulData/blob/f7d800bbbad6787b231932a5b9df5f019b0d9471/data/tables/info/error.json)及[中文提示](https://github.com/4n3u/MajsoulData/blob/f7d800bbbad6787b231932a5b9df5f019b0d9471/raw/lua/LuaByte/Lua/Excels/Langs/info_error_chs.lua)。
+复活币的只读接口 `fetchReviveCoinInfo` 只返回是否领过。领取接口 `gainReviveCoin` 明确返回 2001 表示今日已领，2002 表示游戏内余额不满足条件。2002 会使相互矛盾的余额失效，运行记录会标明未领。两种情况都不重发，也不会计为本次领到 18,000 铜币。其他接口的同号错误、未知拒绝和断线仍按失败处理。含义可对照 4.0.52 [错误码表](https://github.com/4n3u/MajsoulData/blob/f7d800bbbad6787b231932a5b9df5f019b0d9471/data/tables/info/error.json)及[中文提示](https://github.com/4n3u/MajsoulData/blob/f7d800bbbad6787b231932a5b9df5f019b0d9471/raw/lua/LuaByte/Lua/Excels/Langs/info_error_chs.lua)。
 
 ## 数据与来源
 

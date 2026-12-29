@@ -4,13 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"time"
 
 	"github.com/yueli-games/majsoul-go"
 	"github.com/yueli-games/majsoul-go/catalog"
 	"github.com/yueli-games/majsoul-go/lobby"
-	"github.com/yueli-games/majsoul-go/lq"
 )
 
 // SHA-256 of the reviewed zhp_goods.lua asset alone (24 goods, 0.16.306).
@@ -18,7 +16,7 @@ const shopHash = "27289fd5a0fcdb5c1afe2e2a48c9190bce9870b15525e9f0ffad2bc08059bd
 const amount = 18000
 const rewardTimeout = 110 * time.Second
 
-func verifyShop(ctx context.Context) error {
+func (*sdkConnection) verifyShop(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	hash, err := majsoul.DXTShopHash(ctx)
@@ -35,11 +33,23 @@ type rewardClient interface {
 	CheckWriteVersion(context.Context) error
 	profileReader
 	ticketReader
-	ReviveCoin(context.Context) (majsoul.ReviveCoin, error)
+	rewardReader
+	verifyShop(context.Context) error
 	Shop(context.Context) (majsoul.Shop, error)
-	Queries() lobby.Queries
 	Actions(...string) (lobby.Actions, error)
 }
+
+type rewardReader interface {
+	ReviveCoin(context.Context) (majsoul.ReviveCoin, error)
+	Queries() lobby.Queries
+	Wallet() majsoul.Wallet
+}
+
+var (
+	errBalanceUnknown = errors.New("铜币余额未核实，已停止，请刷新后再执行")
+	errBalanceChanged = errors.New("铜币余额已变化，本笔未发送，请刷新后再执行")
+	errReviveRefused  = errors.New("游戏提示余额过高，复活币未领，请刷新核对")
+)
 
 // After a write the balance notification may follow its receipt. Check the
 // claim and game first, then read the latest balance on this same connection.
@@ -52,18 +62,32 @@ func verifyAfterWrite(ctx context.Context, c rewardClient, previous Snapshot) (S
 	return fetchOwnAccount(ctx, c, s)
 }
 
-func fetchRewardState(ctx context.Context, c rewardClient, s Snapshot) (Snapshot, error) {
+func fetchRewardState(ctx context.Context, c rewardReader, s Snapshot) (Snapshot, error) {
 	revive, err := c.ReviveCoin(ctx)
 	if err != nil {
 		return Snapshot{}, gameError(err)
 	}
+	s.Claimed, s.Game = revive.Claimed, majsoul.GameUncertain
 	state, err := c.Queries().Server.FetchGamingInfo(ctx)
 	if err != nil {
-		return Snapshot{}, gameError(err)
+		return s, gameError(err)
 	}
-	s.Claimed = revive.Claimed
-	s.Playing = state.GetGameInfo().GetGameUuid() != ""
+	if state == nil {
+		return s, gameError(majsoul.ErrProtocol)
+	}
+	s.Game = majsoul.GameStateOf(state.GetGameInfo())
 	return s, nil
+}
+
+func (s Snapshot) checkIdle() error {
+	switch s.Game {
+	case majsoul.GameIdle:
+		return nil
+	case majsoul.GamePlaying:
+		return errors.New("账号有未结束的对局，已停止操作")
+	default:
+		return errors.New("对局状态未核实，请确认对局结束后刷新")
+	}
 }
 
 func rewardStatus(s Snapshot) string {
@@ -71,7 +95,10 @@ func rewardStatus(s Snapshot) string {
 	if s.Claimed {
 		state = "已领取"
 	}
-	return "余额 " + strconv.Itoa(s.Balance) + " 铜币 · 今天" + state
+	if !s.wallet.Known {
+		return "余额待核实 · 今天" + state
+	}
+	return "余额 " + formatCoins(s.balance()) + " 铜币 · 今天" + state
 }
 
 type rewardPlan struct {
@@ -79,28 +106,27 @@ type rewardPlan struct {
 	buy, month    bool
 	observeTicket func(ticketInfo)
 	beforeWrite   func() error
-	observe       func(Snapshot)
-	checkShop     func(context.Context) error
+	observe       func(Snapshot) error
 }
 
-func (m Manager) rewards(s Settings, beforeWrite func() error, observe func(Snapshot)) rewardPlan {
+func (m Manager) rewards(s Settings, beforeWrite func() error, observe func(Snapshot) error) rewardPlan {
 	return rewardPlan{manager: m, buy: s.AutoBuyGifts, month: s.MonthTicket,
-		beforeWrite: beforeWrite, observe: observe, checkShop: verifyShop}
+		beforeWrite: beforeWrite, observe: observe}
+}
+
+// Version checks may perform I/O. Read the user's latest settings only
+// after that work has completed and as close as possible to dispatch.
+func (p rewardPlan) authorize(ctx context.Context, c rewardClient) error {
+	if err := c.CheckWriteVersion(ctx); err != nil {
+		return gameError(err)
+	}
+	return p.beforeWrite()
 }
 
 // Only an explicit execution or a due scheduler task may acquire actions.
 func (p rewardPlan) run(ctx context.Context, c rewardClient, s Snapshot) (string, error) {
-	if s.Playing {
-		return "", errors.New("账号有未结束的对局，未操作")
-	}
-	// Recheck a parked connection before each write, ahead of the budget
-	// reservation. Keep the local settings check immediately before sending.
-	check := p.beforeWrite
-	p.beforeWrite = func() error {
-		if err := c.CheckWriteVersion(ctx); err != nil {
-			return gameError(err)
-		}
-		return check()
+	if err := s.checkIdle(); err != nil {
+		return "", err
 	}
 	permissions := []string{catalog.GainReviveCoin}
 	if p.buy {
@@ -115,17 +141,19 @@ func (p rewardPlan) run(ctx context.Context, c rewardClient, s Snapshot) (string
 	}
 	var monthText string
 	if p.month {
-		var paid bool
-		monthText, paid, err = claimMonthTicket(ctx, c, actions.Rewards.PayMonthTicket, p.beforeWrite, p.observeTicket)
+		var claim ticketClaim
+		monthText, claim, err = claimMonthTicket(ctx, c, actions.Rewards.PayMonthTicket, func() error { return p.authorize(ctx, c) }, p.observeTicket)
 		if err != nil {
 			return "", err
 		}
-		if paid {
+		if claim.paid {
 			s, err = verifyAfterWrite(ctx, c, s)
 			if err != nil {
 				return monthText, fmt.Errorf("月卡已领，余额核对失败，停止后续操作：%w", err)
 			}
-			p.observe(s)
+			if err := p.observe(s); err != nil || claim.crossedReset {
+				return monthText, err
+			}
 		}
 	}
 	text, err := p.claimCoins(ctx, c, actions, s)
@@ -138,17 +166,42 @@ func (p rewardPlan) run(ctx context.Context, c rewardClient, s Snapshot) (string
 	return monthText + " · " + text, err
 }
 
+// First check before reserving funds. The SDK repeats the same condition
+// under its request gate, including when a change arrives during disk I/O.
+func (p rewardPlan) checkWallet(c rewardReader, s Snapshot) error {
+	if latest := c.Wallet(); latest != s.wallet {
+		s.wallet = latest
+		return errors.Join(errBalanceChanged, p.observe(s))
+	}
+	if !s.wallet.Known {
+		return errBalanceUnknown
+	}
+	return nil
+}
+
+func (p rewardPlan) changedBeforeDispatch(c rewardReader, s Snapshot) error {
+	s.wallet = c.Wallet()
+	return errors.Join(errBalanceChanged, p.observe(s))
+}
+
 func (p rewardPlan) claimCoins(ctx context.Context, c rewardClient, actions lobby.Actions, s Snapshot) (string, error) {
-	if s.Playing {
-		return "", errors.New("账号有未结束的对局，停止后续操作")
+	if err := s.checkIdle(); err != nil {
+		return "", err
 	}
 	if s.Claimed {
 		return "复活币今天已领", nil
 	}
-	if s.Rank != 4 {
+	rank := verifiedRank(s.Four, s.Three)
+	if rank == 0 {
+		return "", errors.New("四麻或三麻段位未核实，未买礼物或领币，请刷新")
+	}
+	if rank != 4 {
 		return "", errors.New("当前不是雀豪，未操作")
 	}
-	before := s.Balance
+	if err := p.checkWallet(c, s); err != nil {
+		return "", err
+	}
+	before := s.balance()
 	if !p.buy && before >= amount {
 		return "余额需低于 18,000 铜币，可在设置中开启自动购买礼物", nil
 	}
@@ -159,14 +212,14 @@ func (p rewardPlan) claimCoins(ctx context.Context, c rewardClient, actions lobb
 		}
 		if err != nil {
 			if qty > 0 {
-				return "", fmt.Errorf("礼物已花费 %s 铜币，未领取：%w", formatCoins(before-next.Balance), err)
+				return "", fmt.Errorf("礼物已花费 %s 铜币，未领取：%w", formatCoins(before-next.balance()), err)
 			}
 			return "", err
 		}
 		s = next
 	}
 	result, err := p.gainCoins(ctx, c, actions, s)
-	if spent := before - s.Balance; spent > 0 {
+	if spent := before - s.balance(); spent > 0 {
 		if result != "" {
 			result += " · "
 		}
@@ -176,23 +229,32 @@ func (p rewardPlan) claimCoins(ctx context.Context, c rewardClient, actions lobb
 }
 
 func (p rewardPlan) gainCoins(ctx context.Context, c rewardClient, actions lobby.Actions, s Snapshot) (string, error) {
-	if s.Balance >= amount || s.Claimed || s.Playing || s.Rank != 4 {
+	if !s.coins().EligibleWithoutBuying {
 		return "", errors.New("当前状态不满足领取条件，未领取")
 	}
-	if err := p.beforeWrite(); err != nil {
+	if err := p.authorize(ctx, c); err != nil {
 		return "", err
 	}
-	if _, e := actions.Rewards.GainReviveCoin(ctx); e != nil {
+	if err := p.checkWallet(c, s); err != nil {
+		return "", err
+	}
+	if _, e := actions.Rewards.GainReviveCoin(majsoul.WithExpectedWallet(ctx, s.wallet)); e != nil {
+		if errors.Is(e, majsoul.ErrWalletChanged) {
+			return "", p.changedBeforeDispatch(c, s)
+		}
 		var rpc *majsoul.RPCError
 		if errors.As(e, &rpc) && rpc.Method == catalog.GainReviveCoin {
 			// These are definitive answers to gainReviveCoin, not lost receipts.
 			switch rpc.Code {
 			case 2001:
 				s.Claimed = true
-				p.observe(s)
-				return "复活币今天已领", nil
+				s.wallet = c.Wallet()
+				return "复活币今天已领", p.observe(s)
 			case 2002:
-				return "复活币未领 · 请核对游戏内余额", nil
+				// Never publish the contradicted amount as eligible, even
+				// if the connection has not supplied a new value.
+				s.wallet = majsoul.Wallet{}
+				return "", errors.Join(errReviveRefused, p.observe(s))
 			}
 			return "", fmt.Errorf("复活币领取失败（%d），请在游戏内查看", rpc.Code)
 		}
@@ -202,65 +264,9 @@ func (p rewardPlan) gainCoins(ctx context.Context, c rewardClient, actions lobby
 	if e != nil {
 		return "", fmt.Errorf("领取后未能查账，不重发：%w", e)
 	}
-	p.observe(after)
-	if !after.Claimed || after.Balance-s.Balance != amount {
-		return "", errors.New("领取后余额或状态不符，不重发")
+	saved := p.observe(after)
+	if !after.Claimed || !after.wallet.Known || after.balance()-s.balance() != amount {
+		return "", errors.Join(errors.New("领取后余额或状态不符，不重发"), saved)
 	}
-	return "已领取 18,000 铜币", nil
-}
-
-func (p rewardPlan) buyGifts(ctx context.Context, c rewardClient, inventory lobby.InventoryActions, s Snapshot) (Snapshot, int, error) {
-	now, err := c.ServerTime(ctx)
-	if err != nil {
-		return s, 0, gameError(err)
-	}
-	budget, err := p.manager.giftBudget(s.accountID, now)
-	if err != nil {
-		return s, 0, err
-	}
-	spend, err := giftSpend(s.Balance, giftDailyLimit-budget.Spent)
-	if err != nil || spend == 0 {
-		return s, 0, err
-	}
-	// Do not start a multi-item order whose execution window can straddle
-	// the daily reset. A lost receipt must belong to exactly one budget.
-	if deadline, ok := ctx.Deadline(); ok && !majsoul.SameGameDay(now, now.Add(min(time.Until(deadline), rewardTimeout))) {
-		return s, 0, errors.New("礼物额度即将重置，请在北京时间 05:00 后再执行")
-	}
-	if err := p.checkShop(ctx); err != nil {
-		return s, 0, fmt.Errorf("未购买：%w", err)
-	}
-	stockNow := func() ([]stock, error) {
-		shop, err := c.Shop(ctx)
-		if err != nil {
-			return nil, gameError(err)
-		}
-		_, available, err := checkedShelf(shop)
-		return available, err
-	}
-	buyOne := func(g gift, current Snapshot) (Snapshot, error) {
-		now, err := c.ServerTime(ctx)
-		if err != nil {
-			return Snapshot{}, gameError(err)
-		}
-		if err := p.beforeWrite(); err != nil {
-			return Snapshot{}, err
-		}
-		if err := budget.reserve(g.Price, now); err != nil {
-			return Snapshot{}, err
-		}
-		if _, err := inventory.BuyFromZHP(ctx, &lq.ReqBuyFromZHP{GoodsId: uint32(g.ID), Count: 1}); err != nil {
-			return Snapshot{}, fmt.Errorf("购买结果未确认，不重发：%w", gameError(err))
-		}
-		next, err := verifyAfterWrite(ctx, c, current)
-		if err != nil {
-			return Snapshot{}, fmt.Errorf("买礼物后未能查账，不再操作：%w", err)
-		}
-		p.observe(next)
-		if err := budget.confirm(current.Balance, next.Balance); err != nil {
-			return Snapshot{}, err
-		}
-		return next, nil
-	}
-	return lowerBalance(s, spend, stockNow, buyOne)
+	return "已领取 18,000 铜币", saved
 }

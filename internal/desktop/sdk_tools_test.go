@@ -10,13 +10,34 @@ import (
 
 	"github.com/yueli-games/majsoul-go"
 	"github.com/yueli-games/majsoul-go/catalog"
+	"github.com/yueli-games/majsoul-go/lobby"
+	"google.golang.org/protobuf/proto"
 )
 
 // Typed SDK results are the boundary between the game and both assistant
 // interfaces. Keep private profile data and SDK-specific fields out of JSON.
 type toolFixture struct {
-	t       *testing.T
-	taskErr error
+	t          *testing.T
+	taskErr    error
+	shopChecks *int
+}
+
+func (c toolFixture) verifyShop(context.Context) error {
+	if c.shopChecks != nil {
+		(*c.shopChecks)++
+	}
+	return nil
+}
+
+func (toolFixture) Wallet() majsoul.Wallet { return majsoul.Wallet{Copper: 15300, Known: true} }
+
+func (c toolFixture) Queries() lobby.Queries {
+	return lobby.BindQueries(func(_ context.Context, name string, _, _ proto.Message) error {
+		if name != catalog.FetchGamingInfo {
+			c.t.Fatalf("unexpected query %s", name)
+		}
+		return nil
+	})
 }
 
 func (toolFixture) ReviveCoin(context.Context) (majsoul.ReviveCoin, error) {
@@ -100,7 +121,7 @@ func TestSDKToolBatch(t *testing.T) {
 	profile := majsoul.Profile{AccountID: 98765432, Nickname: "private-fixture", Copper: 15300, AvatarID: 400101,
 		FourPlayer: majsoul.Level{ID: 10301}, ThreePlayer: majsoul.Level{ID: 20401, Score: 123}}
 	checks := 0
-	r := reader{account: fromProfile(profile, false), client: toolFixture{t: t}, checkShop: func(context.Context) error { checks++; return nil }}
+	r := reader{account: fromProfile(profile, majsoul.GameIdle, toolFixture{}.Wallet()), client: toolFixture{t: t, shopChecks: &checks}}
 	results := make(map[toolKey]any)
 	report := r.collect(t.Context(), plan, func() bool { return false }, func(result queryResult) {
 		if result.Error != "" || result.Checked.IsZero() {

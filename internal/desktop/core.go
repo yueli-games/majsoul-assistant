@@ -63,25 +63,6 @@ func readJSON[T any](path string, def T) (T, error) {
 	e = json.Unmarshal(b, &v)
 	return v, e
 }
-func atomic(path string, b []byte) error {
-	f, e := os.CreateTemp(filepath.Dir(path), ".majsoul-*")
-	if e != nil {
-		return e
-	}
-	defer os.Remove(f.Name())
-	if _, e = f.Write(b); e != nil {
-		f.Close()
-		return e
-	}
-	if e = f.Sync(); e != nil {
-		f.Close()
-		return e
-	}
-	if e = f.Close(); e != nil {
-		return e
-	}
-	return os.Rename(f.Name(), path)
-}
 func jsonSave(path string, v any) error {
 	b, e := json.MarshalIndent(v, "", "  ")
 	if e != nil {
@@ -212,34 +193,6 @@ func replaceSettings(prev, next Settings, now time.Time) (Settings, error) {
 	}
 	return next, nil
 }
-func (m Manager) save(s Settings) error {
-	gate, e := m.scheduleLock()
-	if e != nil {
-		return e
-	}
-	defer gate()
-	unlock, e := m.acquire()
-	if e != nil {
-		return e
-	}
-	defer unlock()
-	p, e := m.settings()
-	if e != nil {
-		return e
-	}
-	s, e = replaceSettings(p, s, time.Now())
-	if e != nil {
-		return e
-	}
-	return jsonSave(filepath.Join(m.Dir, "desktop-settings.json"), s)
-}
-func (m Manager) scheduleLock() (func(), error) {
-	p := filepath.Join(m.Dir, "schedule-config.lock")
-	if e := os.Mkdir(p, 0700); e != nil {
-		return nil, errors.New("正在修改定时设置，请稍后再试")
-	}
-	return func() { _ = os.Remove(p) }, nil
-}
 func (m Manager) pause(remove func() error) (string, error) {
 	unlock, e := m.scheduleLock()
 	if e != nil {
@@ -258,7 +211,7 @@ func (m Manager) pause(remove func() error) (string, error) {
 	}
 	exit, e := m.acquire()
 	if e != nil {
-		return "已停用定时。当前任务或旧锁仍在；能取得锁后可清理系统任务。", nil
+		return "已停用定时，系统任务待清理。" + e.Error(), nil
 	}
 	defer exit()
 	if e = remove(); e != nil {
@@ -321,24 +274,34 @@ type AccountView struct {
 	Nickname      string
 	AvatarID      uint64
 	Balance       int
+	BalanceKnown  bool
 	Claimed       bool
 	Updated       time.Time
 	ReviveChecked time.Time
 	Four, Three   Level
 	Playing       bool
+	GameKnown     bool
 }
 
 func (m Manager) accountView() AccountView {
-	v, _ := readJSON(filepath.Join(m.Dir, "desktop-account-view.json"), AccountView{})
+	v, err := readJSON(filepath.Join(m.Dir, "desktop-account-view.json"), AccountView{})
+	if err != nil {
+		return AccountView{}
+	}
 	return v
 }
 
 func (m Manager) saveAccountView(v AccountView) error {
-	return jsonSave(filepath.Join(m.Dir, "desktop-account-view.json"), v)
+	if err := jsonSave(filepath.Join(m.Dir, "desktop-account-view.json"), v); err != nil {
+		return errViewSave
+	}
+	return nil
 }
 
-func (m Manager) cacheAccount(s Snapshot) {
-	_ = m.saveAccountView(s.view(time.Now()))
+var errViewSave = errors.New("账户摘要保存失败，请检查本机存储并刷新核对，勿重复执行")
+
+func (m Manager) cacheAccount(s Snapshot) error {
+	return m.saveAccountView(s.view(time.Now()))
 }
 
 // A profile response says nothing about today's revive reward. Only a
@@ -351,8 +314,17 @@ func (m Manager) cacheProfile(s Snapshot, checked time.Time) error {
 	return m.saveAccountView(v)
 }
 
+func (s Snapshot) viewData() AccountView {
+	return AccountView{
+		Nickname: s.Nickname, AvatarID: s.AvatarID, Four: s.Four, Three: s.Three,
+		Balance: s.balance(), BalanceKnown: s.wallet.Known, Claimed: s.Claimed,
+		Playing: s.Game == majsoul.GamePlaying, GameKnown: s.Game != majsoul.GameUncertain,
+	}
+}
 func (s Snapshot) view(at time.Time) AccountView {
-	return AccountView{Nickname: s.Nickname, AvatarID: s.AvatarID, Balance: s.Balance, Claimed: s.Claimed, Updated: at, ReviveChecked: at, Four: s.Four, Three: s.Three, Playing: s.Playing}
+	v := s.viewData()
+	v.Updated, v.ReviveChecked = at, at
+	return v
 }
 func (m Manager) stillActive() error {
 	s, e := m.settings()
@@ -413,6 +385,11 @@ func (m Manager) history() ([]Entry, error) {
 	return readJSON(filepath.Join(m.Dir, "desktop-log.json"), []Entry{})
 }
 func (m Manager) log(text string, ok bool) error {
+	unlock, e := m.lock("history", "运行记录")
+	if e != nil {
+		return e
+	}
+	defer unlock()
 	old, e := m.history()
 	if e != nil {
 		return e
@@ -509,30 +486,35 @@ func (q *readSession) remember(parent context.Context, mail, pass string) (strin
 	if e = ctx.Err(); e != nil {
 		return "", e
 	}
-	path := filepath.Join(m.Dir, "desktop-login")
-	if e = atomic(path, save); e != nil {
+	account.wallet = client.Wallet()
+	at := time.Now()
+	identity, e := m.storeLogin(save, account.view(at))
+	if e != nil {
 		return "", e
 	}
-	identity, e := os.Stat(path)
-	if e != nil {
-		return "", errors.New("无法确认已保存的账户")
-	}
-	q.profileAt = time.Now()
-	_ = m.saveAccountView(account.view(q.profileAt))
+	q.profileAt = at
 	q.client, q.account, q.identity, q.blocked = client, account, identity, nil
 	q.park()
 	return "账户已验证并保存。", nil
 }
-func (m Manager) acquire() (func(), error) {
-	p := filepath.Join(m.Dir, "claim.lock")
-	if e := os.Mkdir(p, 0700); e != nil {
-		return nil, errors.New("另一个任务正在运行，或上次异常退出留下锁")
-	}
-	return func() { _ = os.Remove(p) }, nil
+func (m Manager) run(mode string) (string, error) {
+	return m.runWith(mode, func(ctx context.Context, before func() error) (gameConnection, Snapshot, error) {
+		credential, err := m.gameCredentials()
+		if err != nil {
+			return nil, Snapshot{}, err
+		}
+		return sessionFirst(ctx, credential, before)
+	})
 }
-func (m Manager) run(mode string) (text string, e error) {
+
+type openSession func(context.Context, func() error) (gameConnection, Snapshot, error)
+
+func (m Manager) runWith(mode string, open openSession) (text string, e error) {
 	if mode != "query" && mode != "tick" {
 		return "", errors.New("未知运行模式")
+	}
+	if mode == "tick" {
+		defer func() { e = m.recordRun("", text, e) }()
 	}
 	s, e := m.settings()
 	if e != nil {
@@ -590,30 +572,19 @@ func (m Manager) run(mode string) (text string, e error) {
 			return jsonSave(path, ticket)
 		}
 	}
-	defer func() {
-		msg := text
-		if e != nil {
-			msg = e.Error()
-			if text != "" {
-				msg = text + " · " + msg
-			}
-		}
-		if mode == "tick" && msg != "" {
-			_ = m.log(msg, e == nil)
-		}
-	}()
-	credential, e := m.gameCredentials()
-	if e != nil {
-		return "", e
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), rewardTimeout)
 	defer cancel()
-	c, account, e := sessionFirst(ctx, credential, beforeLogin)
+	c, account, e := open(ctx, beforeLogin)
 	if e != nil {
 		return "", e
 	}
 	defer c.Close()
-	m.cacheAccount(account)
+	if mode == "query" {
+		account.wallet = c.Wallet()
+	}
+	if e := m.cacheAccount(account); e != nil {
+		return "", e
+	}
 	if mode == "query" {
 		return rewardStatus(account), nil
 	}

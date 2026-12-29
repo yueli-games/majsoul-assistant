@@ -29,6 +29,7 @@ func (m Manager) checkManual(s Settings, login os.FileInfo) error {
 }
 
 func (q *readSession) runNow(parent context.Context, s Settings, login os.FileInfo, accountID uint64) (result manualResult, err error) {
+	defer func() { err = q.m.recordRun("手动 · ", result.message, err) }()
 	unlock, err := q.m.acquire()
 	if err != nil {
 		return result, err
@@ -45,16 +46,6 @@ func (q *readSession) runNow(parent context.Context, s Settings, login os.FileIn
 	if err = check(); err != nil {
 		return result, err
 	}
-	defer func() {
-		message := result.message
-		if err != nil {
-			if message != "" {
-				message += " · "
-			}
-			message += err.Error()
-		}
-		_ = q.m.log("手动 · "+message, err == nil)
-	}()
 	if _, err = q.open(ctx, manualRead); err != nil {
 		return result, err
 	}
@@ -63,11 +54,11 @@ func (q *readSession) runNow(parent context.Context, s Settings, login os.FileIn
 		return result, errors.New("登录账户已变化，请先刷新账户")
 	}
 
-	plan := q.m.rewards(s, check, func(a Snapshot) {
+	plan := q.m.rewards(s, check, func(a Snapshot) error {
 		q.account, q.profileAt = a, time.Now()
 		result.accountID = a.accountID
-		_ = q.m.saveAccountView(a.view(q.profileAt))
 		result.revive = &queryResult{Tool: keyRevive, Checked: q.profileAt, Data: a.coins()}
+		return q.m.saveAccountView(a.view(q.profileAt))
 	})
 	plan.observeTicket = func(t ticketInfo) {
 		result.month = &queryResult{Tool: keyMonth, Checked: time.Now(), Data: t}
@@ -85,8 +76,13 @@ func (p rewardPlan) runFresh(ctx context.Context, c rewardClient, previous Snaps
 	}
 	s, err = fetchRewardState(ctx, c, s)
 	if err != nil {
+		if s.accountID != 0 {
+			return "", errors.Join(err, p.observe(s))
+		}
 		return "", err
 	}
-	p.observe(s)
+	if err := p.observe(s); err != nil {
+		return "", err
+	}
 	return p.run(ctx, c, s)
 }

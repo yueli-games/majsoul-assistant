@@ -77,7 +77,11 @@ func rankBadge(l layout, mode string, level Level) {
 	}
 	hasStars := tier >= 1 && tier <= 5 && stars >= 1 && stars <= 3 && strings.HasSuffix(name, "星")
 	title := name
-	if hasStars {
+	if level.Stale {
+		title = "待核实"
+		tint = soft
+		hasStars = false
+	} else if hasStars {
 		title = strings.TrimSuffix(name, []string{"", "一星", "二星", "三星"}[stars])
 	}
 	size := l.height(20, l.width(21, 24, 26))
@@ -124,7 +128,7 @@ func (d *desk) copperBalance(l layout) {
 			if v.Updated.IsZero() {
 				return "—"
 			}
-			return formatCoins(v.Balance)
+			return balanceText(v.Balance, v.BalanceKnown)
 		}, func(amount string) {
 			size := l.width(17, 20, 23)
 			if l.medium && len(amount) > 9 {

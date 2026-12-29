@@ -81,12 +81,12 @@ func TestMonthTicketReward(t *testing.T) {
 					return nil, context.DeadlineExceeded
 				}
 				if tc.zeroReward {
-					return &lq.ResPayMonthTicket{ResourceId: 2}, nil
+					return &lq.ResPayMonthTicket{ResourceId: 100001}, nil
 				}
-				return &lq.ResPayMonthTicket{ResourceId: 2, ResourceCount: 60}, nil
+				return &lq.ResPayMonthTicket{ResourceId: 100001, ResourceCount: 60}, nil
 			}
 			var observed []ticketInfo
-			got, paid, err := claimMonthTicket(t.Context(), c, pay, func() error {
+			got, claimResult, err := claimMonthTicket(t.Context(), c, pay, func() error {
 				checked = true
 				if tc.paused {
 					return errors.New("paused")
@@ -94,16 +94,66 @@ func TestMonthTicketReward(t *testing.T) {
 				return nil
 			}, func(v ticketInfo) { observed = append(observed, v) })
 			if !tc.wantErr && (len(observed) != 1 || observed[0].Active != (tc.expiry > reset) ||
-				observed[0].Claimed != (tc.last == reset || paid) || observed[0].Expires != tc.expiry) {
+				observed[0].Claimed != (tc.last == reset || claimResult.paid) || observed[0].Expires != tc.expiry) {
 				t.Fatalf("unexpected home status: %+v", observed)
 			}
-			if got != tc.want || (err != nil) != tc.wantErr || !slices.Equal(calls, tc.steps) || paid != (pushed && !tc.wantErr) {
+			if got != tc.want || (err != nil) != tc.wantErr || !slices.Equal(calls, tc.steps) || claimResult.paid != (pushed && !tc.wantErr) {
 				t.Fatalf("got %q, %v, calls %v; want %q, error %t, calls %v", got, err, calls, tc.want, tc.wantErr, tc.steps)
 			}
 		})
 	}
 	if majsoul.SameGameDay(ticketTime(reset-1), ticketTime(reset)) {
 		t.Fatal("UTC 21:00 must start a new game day")
+	}
+}
+
+func TestMonthTicketProductID(t *testing.T) {
+	now := ticketTime(162000)
+	for _, tc := range []struct {
+		name          string
+		before, after uint32
+		changeExpiry  bool
+		wantConfirmed bool
+	}{
+		{"both omitted", 0, 0, false, true},
+		{"omitted before", 0, 2010, false, true},
+		{"omitted after", 2010, 0, false, true},
+		{"conflicting IDs", 2010, 2011, false, false},
+		{"changed expiry without ID", 0, 0, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checks, writes, reads, confirmed := 0, 0, 0, 0
+			client := ticketFixture{
+				clock: func() (time.Time, error) { return now, nil },
+				ticket: func() (majsoul.MonthTicket, error) {
+					reads++
+					pass := majsoul.MonthTicket{ID: tc.before, ExpiresAt: now.Add(24 * time.Hour)}
+					if writes != 0 {
+						pass.ID, pass.LastClaimedAt = tc.after, now
+						if tc.changeExpiry {
+							pass.ExpiresAt = pass.ExpiresAt.Add(time.Hour)
+						}
+					}
+					return pass, nil
+				},
+			}
+			_, claimResult, err := claimMonthTicket(t.Context(), client, func(context.Context) (*lq.ResPayMonthTicket, error) {
+				if checks != 1 || reads != 1 {
+					t.Fatal("claim must follow the eligibility and write checks")
+				}
+				writes++
+				return &lq.ResPayMonthTicket{ResourceId: 100001, ResourceCount: 60}, nil
+			}, func() error { checks++; return nil }, func(v ticketInfo) {
+				if !v.Active || !v.Claimed {
+					t.Fatal("expected verified pass status")
+				}
+				confirmed++
+			})
+			if claimResult.paid != tc.wantConfirmed || (err == nil) != tc.wantConfirmed || checks != 1 ||
+				writes != 1 || reads != 2 || (confirmed == 1) != tc.wantConfirmed {
+				t.Fatalf("paid=%t checks=%d writes=%d reads=%d confirmed=%d err=%v", claimResult.paid, checks, writes, reads, confirmed, err)
+			}
+		})
 	}
 }
 
@@ -126,11 +176,11 @@ func TestMonthTicketReadRejectionStopsClaim(t *testing.T) {
 				return time.Time{}, rejection
 			},
 		}
-		_, paid, err := claimMonthTicket(t.Context(), c, func(context.Context) (*lq.ResPayMonthTicket, error) {
+		_, claimResult, err := claimMonthTicket(t.Context(), c, func(context.Context) (*lq.ResPayMonthTicket, error) {
 			t.Fatal("attempted a write after a failed query")
 			return nil, nil
 		}, nil, nil)
-		if paid || err == nil || !strings.Contains(err.Error(), "42") {
+		if claimResult.paid || err == nil || !strings.Contains(err.Error(), "42") {
 			t.Fatalf("%s: %v", method, err)
 		}
 	}
@@ -142,8 +192,9 @@ func TestMonthTicketDefaultOffAndPersists(t *testing.T) {
 	if err != nil || s.MonthTicket {
 		t.Fatalf("default: %+v, %v", s, err)
 	}
+	base := s
 	s.MonthTicket = true
-	if err = m.save(s); err != nil {
+	if _, err = m.save(base, s); err != nil {
 		t.Fatal(err)
 	}
 	s, err = m.settings()

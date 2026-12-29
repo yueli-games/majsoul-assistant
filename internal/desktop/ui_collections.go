@@ -64,7 +64,7 @@ func (d *desk) shopView(l layout, v shopInfo) {
 			greenLeft += item.Left
 		}
 	}
-	stats(l, stat{"铜币", formatCoins(v.Balance)}, stat{"蓝礼物", fmt.Sprintf("%d 件", blueLeft)}, stat{"绿礼物", fmt.Sprintf("%d 件", greenLeft)})
+	stats(l, stat{"铜币", balanceText(v.Balance, v.BalanceKnown)}, stat{"蓝礼物", fmt.Sprintf("%d 件", blueLeft)}, stat{"绿礼物", fmt.Sprintf("%d 件", greenLeft)})
 	indices := make([]int, len(v.Goods))
 	for i := range indices {
 		indices[i] = i

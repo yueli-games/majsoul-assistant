@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"errors"
 	"fmt"
 
 	s "github.com/egoist/mygo/style"
@@ -31,21 +32,38 @@ func facts(l layout, icon int, summary string, values []stat, note string) {
 	})
 }
 
-func (d *desk) coinView(l layout, v coinInfo) {
-	state := describeRevive(v.Claimed, v.playing, max(v.Four.tier(), v.Three.tier()), v.Balance)
-	title := state.detail
-	note := "最高段位为雀豪、今天未领且铜币少于 18,000 时可以直接领取。"
-	if !v.Claimed && !v.playing && max(v.Four.tier(), v.Three.tier()) == 4 {
-		if d.settings.Get().AutoBuyGifts {
-			title = "今日待领"
-			note = "回首页点「立即执行」。助手会先买礼物再领复活币，手动和定时每天合计最多花 " + formatCoins(giftDailyLimit) + " 铜币。"
-		} else if !state.eligible {
-			note = "余额低于 18,000 铜币才能领取。可在设置中开启自动购买礼物。"
-		} else {
-			note = "回首页点「立即执行」领取复活币。"
+func (v coinInfo) message(buy bool) (string, string) {
+	state := v.describe()
+	switch {
+	case v.Claimed:
+		return state.detail, "复活币每天可领一次。"
+	case !v.GameKnown || v.Playing:
+		return state.detail, "请确认对局已结束，再点右上角「刷新」。"
+	case !v.BalanceKnown || verifiedRank(v.Four, v.Three) == 0:
+		return state.detail, "点右上角「刷新」核对资料。核实前不会购买礼物或领取复活币。"
+	case !v.canPlan():
+		return state.detail, "仅最高段位为雀豪的账号支持自动领取。"
+	case buy && v.Balance >= greenPrice:
+		spend, err := v.purchasePreview()
+		switch {
+		case errors.Is(err, errGiftLimit):
+			return "今日额度不足", "即使用完今日额度，余额仍有至少 18,000 铜币。本次不会购买礼物。"
+		case errors.Is(err, errAllowanceUnknown):
+			return "剩余额度待核实", "执行前会核对今日剩余额度与库存。若无法降到 18,000 铜币以下，不会购买。"
+		case err != nil:
+			return "暂停购买礼物", err.Error()
+		case spend > 0:
+			return "待核对库存", "按当前余额和额度，预计花费 " + formatCoins(spend) + " 铜币。回首页点「立即执行」时会重新核对额度和库存。"
 		}
+	case !state.eligible:
+		return state.detail, "余额低于 18,000 铜币才能领取。可在设置中开启自动购买礼物。"
 	}
-	values := []stat{{"铜币余额", formatCoins(v.Balance)}, {"四麻段位", levelLabel(v.Four)}, {"三麻段位", levelLabel(v.Three)}}
+	return "可直接领取", "回首页点「立即执行」领取复活币。"
+}
+
+func (d *desk) coinView(l layout, v coinInfo) {
+	title, note := v.message(d.settings.Get().AutoBuyGifts)
+	values := []stat{{"铜币余额", balanceText(v.Balance, v.BalanceKnown)}, {"四麻段位", levelLabel(v.Four)}, {"三麻段位", levelLabel(v.Three)}}
 	facts(l, coinIcon, title, values, note)
 }
 

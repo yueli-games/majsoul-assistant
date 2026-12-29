@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"errors"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -33,14 +34,22 @@ func (f scheduleForm) sync(v Settings) {
 	if f.saved.Peek() == v || f.dirty() {
 		return
 	}
+	f.load(v)
+}
+
+func (f scheduleForm) load(v Settings) {
+	f.show(v)
+	f.saved.Set(v)
+	f.message.Set("")
+}
+
+func (f scheduleForm) show(v Settings) {
 	f.mode.Set(scheduleMode(v))
 	f.start.Set(v.Start)
 	f.end.Set(v.End)
 	f.buy.Set(v.AutoBuyGifts)
 	f.catchUp.Set(v.CatchUp)
 	f.ticket.Set(v.MonthTicket)
-	f.saved.Set(v)
-	f.message.Set("")
 }
 
 func (f scheduleForm) value() Settings {
@@ -60,15 +69,21 @@ func (d *desk) saveSettings() {
 	if d.working() || !d.form.dirty() {
 		return
 	}
-	v := d.form.value()
+	base, v := d.form.saved.Peek(), d.form.value()
 	d.work("正在保存", func() (func(), error) {
-		err := d.m.save(v)
+		saved, err := d.m.save(base, v)
 		return func() {
 			if err != nil {
+				if errors.Is(err, errSettingsConflict) {
+					d.form.load(saved)
+				}
 				d.form.message.Set("未保存：" + err.Error())
 				return
 			}
-			d.form.saved.Set(v)
+			// Preserve edits made while the save was in flight, rebased on the committed switches.
+			current := d.form.value()
+			d.form.load(saved)
+			d.form.show(applyEdits(v, current, saved))
 			d.form.message.Set("已保存")
 		}, nil
 	})
@@ -217,6 +232,7 @@ func (d *desk) preferences(l layout) {
 	})
 	divider()
 	ui.Row().Style(fullRow(8), s.NoShrink(true)).Children(func() {
+		d.updateButton()
 		ui.Text(func() string {
 			if d.busy.Get() == "正在保存" {
 				return "正在保存…"
@@ -288,7 +304,7 @@ func (d *desk) runHistory() {
 		log, err := scheduledEntries(d.m)
 		scrollBody(12, func() {
 			if err != nil {
-				paragraph("运行记录读取失败：" + err.Error())
+				paragraph(errHistoryRead.Error())
 				return
 			}
 			if len(log) == 0 {

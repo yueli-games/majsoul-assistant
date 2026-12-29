@@ -51,7 +51,11 @@ func TestDesktopPreview(t *testing.T) {
 		return
 	}
 	m := Manager{t.TempDir()}
-	m.cacheAccount(Snapshot{Nickname: "示例玩家", Balance: 25791, Claimed: true})
+	account := testAccount(25791)
+	account.Nickname, account.Claimed = "示例玩家", true
+	if err := m.cacheAccount(account); err != nil {
+		t.Fatal(err)
+	}
 	if err := m.log("今天已经领取，未操作", true); err != nil {
 		t.Fatal(err)
 	}

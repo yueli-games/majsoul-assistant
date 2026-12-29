@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -53,6 +54,9 @@ func levelLabel(v Level) string {
 		return "—"
 	}
 	if name := levelNames[v.ID]; name != "" {
+		if v.Stale {
+			return name + "（上次）"
+		}
 		return name
 	}
 	return fmt.Sprint(v.ID)
@@ -74,6 +78,9 @@ func (d *desk) pageButtons(l layout, home bool) {
 				glyph(helpIcon, size*.62, gold)
 			} else {
 				sprite(gearIcon, size*.76)
+				ui.Show(d.hasUpdate, func() {
+					ui.Box().Style(s.Position(s.Absolute), s.Top(1), s.Right(1), s.Width(10), s.Height(10), s.Radius(5), s.Background(jade), s.BorderWidth(1), s.BorderColor(ink)).IgnoreInput(true)
+				})
 			}
 			if !home && !l.narrow {
 				ui.Text(item.label).Style(heading(17))
@@ -130,6 +137,14 @@ func (d *desk) authorize() {
 	d.password.Set("")
 	d.work("验证中", func() (func(), error) {
 		if _, err := d.session.remember(d.lifetime, email, password); err != nil {
+			if errors.Is(err, errLoginStored) {
+				return func() {
+					d.email.Set("")
+					d.clearQueries()
+					d.connected.Set(true)
+					d.editing.Set(false)
+				}, err
+			}
 			return nil, err
 		}
 		return func() {
@@ -151,10 +166,28 @@ func (d *desk) homeStatus(l layout) {
 			if d.loading[keyRevive].Get() {
 				return "查询中"
 			}
-			if v := d.results[keyRevive].Get(); v != nil && v.Error != "" && v.Checked.After(d.account.Get().ReviveChecked) {
+			result := d.results[keyRevive].Get()
+			if result != nil && result.Error != "" && result.Checked.After(d.account.Get().ReviveChecked) {
 				return "查询失败"
 			}
 			v, now := d.account.Get(), d.clock.Get()
+			if d.settings.Get().AutoBuyGifts && currentReviveDay(v.ReviveChecked, now) {
+				coins := v.coins()
+				if result != nil {
+					if recent, ok := result.Data.(coinInfo); ok && recent.Balance == v.Balance && currentReviveDay(result.Checked, now) {
+						coins.allowance = recent.allowance
+					}
+				}
+				if coins.canPlan() && coins.Balance >= greenPrice {
+					_, err := coins.purchasePreview()
+					if errors.Is(err, errGiftLimit) {
+						return "额度不足"
+					}
+					if coins.allowance.blocked != nil {
+						return "待核实"
+					}
+				}
+			}
 			return claimLabel(v, now)
 		}, func() { d.openTool(keyRevive) })
 		d.plaque(l, 1, jadeIcon, "月卡辉玉", d.monthLabel, func() { d.openTool(keyMonth) })

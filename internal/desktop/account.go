@@ -13,29 +13,40 @@ import (
 type Level struct {
 	ID    uint64 `json:"id"`
 	Score uint64 `json:"score"`
+	Stale bool   `json:"stale,omitempty"`
 }
 
 func (v Level) tier() int { return int(v.ID % 10000 / 100) }
 
 type Snapshot struct {
-	accountID        uint64
-	Nickname         string
-	AvatarID         uint64
-	Balance          int
-	Claimed, Playing bool
-	Rank             int
-	Four, Three      Level
+	accountID   uint64
+	Nickname    string
+	AvatarID    uint64
+	wallet      majsoul.Wallet
+	Game        majsoul.GameState
+	Claimed     bool
+	Four, Three Level
 }
 
-func fromProfile(p majsoul.Profile, playing bool) Snapshot {
-	s := Snapshot{
+func (s Snapshot) balance() int { return int(s.wallet.Copper) }
+
+// Do not infer the highest rank from a single ladder. An old level can be
+// shown as such, but can never qualify a purchase or a claim.
+func verifiedRank(four, three Level) int {
+	if four.Stale || three.Stale || four.ID/10000 != 1 || three.ID/10000 != 2 ||
+		levelNames[four.ID] == "" || levelNames[three.ID] == "" {
+		return 0
+	}
+	return max(four.tier(), three.tier())
+}
+
+func fromProfile(p majsoul.Profile, game majsoul.GameState, w majsoul.Wallet) Snapshot {
+	return Snapshot{
 		accountID: uint64(p.AccountID), Nickname: p.Nickname, AvatarID: uint64(p.AvatarID),
-		Balance: int(p.Copper), Playing: playing,
+		wallet: w, Game: game,
 		Four:  Level{ID: uint64(p.FourPlayer.ID), Score: uint64(p.FourPlayer.Score)},
 		Three: Level{ID: uint64(p.ThreePlayer.ID), Score: uint64(p.ThreePlayer.Score)},
 	}
-	s.Rank = max(s.Four.tier(), s.Three.tier())
-	return s
 }
 
 // Game times are optional. Keep omitted values at zero in the CLI.
@@ -66,6 +77,8 @@ func gameError(err error) error {
 		return errors.New("游戏协议有变化，已暂停领取和购买，请更新助手")
 	case errors.Is(err, majsoul.ErrShop):
 		return errors.New("无法核对商品，已暂停购买，请更新助手")
+	case errors.Is(err, majsoul.ErrWalletChanged):
+		return errBalanceChanged
 	case errors.Is(err, majsoul.ErrGateway):
 		return errors.New("无法连接雀魂官方网关，请检查网络后刷新")
 	case errors.Is(err, majsoul.ErrAccount):
@@ -98,7 +111,7 @@ func (m Manager) gameCredentials() (majsoul.Credentials, error) {
 
 // The scheduler's check runs after the gateway handshake. A gateway error
 // does not consume the day's login attempt.
-func login(ctx context.Context, cred majsoul.Credentials, beforeLogin func() error) (*majsoul.Client, Snapshot, error) {
+func login(ctx context.Context, cred majsoul.Credentials, beforeLogin func() error) (gameConnection, Snapshot, error) {
 	c, err := withGateway(ctx, func(ctx context.Context, cfg majsoul.Gateway) (*majsoul.Client, error) {
 		client, e := majsoul.LoginWithOptions(ctx, cred, majsoul.LoginOptions{Gateway: &cfg, BeforeLogin: beforeLogin})
 		if e == nil {
@@ -109,7 +122,7 @@ func login(ctx context.Context, cred majsoul.Credentials, beforeLogin func() err
 	if err != nil {
 		return nil, Snapshot{}, loginFailure(ctx, err, renewGatewayConfig)
 	}
-	return c, fromProfile(c.InitialProfile(), c.PlayingAtLogin()), nil
+	return &sdkConnection{c}, fromProfile(c.InitialProfile(), c.GameAtLogin(), c.Wallet()), nil
 }
 
 // Version rejection is a completed login attempt. Only refresh public
@@ -126,22 +139,36 @@ func loginFailure(ctx context.Context, err error, renew func(context.Context) (m
 }
 
 // Only account setup and rewards require a successful revive query.
-func sessionFirst(ctx context.Context, cred majsoul.Credentials, beforeLogin func() error) (*majsoul.Client, Snapshot, error) {
+func sessionFirst(ctx context.Context, cred majsoul.Credentials, beforeLogin func() error) (gameConnection, Snapshot, error) {
 	c, s, err := login(ctx, cred, beforeLogin)
 	if err != nil {
 		return nil, Snapshot{}, err
 	}
+	return initialStatus(ctx, c, s)
+}
+
+func initialStatus(ctx context.Context, c gameConnection, s Snapshot) (gameConnection, Snapshot, error) {
 	revive, err := c.ReviveCoin(ctx)
 	if err != nil {
 		c.Close()
 		return nil, Snapshot{}, gameError(err)
 	}
 	s.Claimed = revive.Claimed
+	// A login may omit gold. Ask once on this same connection before
+	// considering a coin action. A missing value is never a zero balance.
+	if !s.wallet.Known {
+		s, err = fetchOwnAccount(ctx, c, s)
+		if err != nil {
+			c.Close()
+			return nil, Snapshot{}, err
+		}
+	}
 	return c, s, nil
 }
 
 type profileReader interface {
 	Profile(context.Context) (majsoul.Profile, error)
+	Wallet() majsoul.Wallet
 }
 
 func fetchOwnAccount(ctx context.Context, c profileReader, previous Snapshot) (Snapshot, error) {
@@ -152,7 +179,15 @@ func fetchOwnAccount(ctx context.Context, c profileReader, previous Snapshot) (S
 	if previous.accountID == 0 || uint64(p.AccountID) != previous.accountID {
 		return Snapshot{}, errors.New("无法核实当前账户余额")
 	}
-	s := fromProfile(p, previous.Playing)
+	s := fromProfile(p, previous.Game, c.Wallet())
+	if !p.FourPlayerPresent {
+		s.Four = previous.Four
+		s.Four.Stale = true
+	}
+	if !p.ThreePlayerPresent {
+		s.Three = previous.Three
+		s.Three.Stale = true
+	}
 	s.Claimed = previous.Claimed
 	return s, nil
 }

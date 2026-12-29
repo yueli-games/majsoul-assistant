@@ -91,11 +91,11 @@ func Run() {
 			mode = "query"
 		}
 		v, e := m.run(mode)
-		if e != nil {
-			log.Fatal(e)
-		}
 		if v != "" {
 			fmt.Println(v)
+		}
+		if e != nil {
+			log.Fatal(e)
 		}
 	case "--window-smoke":
 		d, e := os.MkdirTemp("", "majsoul-window-*")

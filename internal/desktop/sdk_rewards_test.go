@@ -28,6 +28,24 @@ type rewardFixture struct {
 	grants, writes                          []string
 	checks, profiles, revives, games, shops int
 	fault                                   string
+	checkShop                               func(context.Context) error
+}
+
+func (f *rewardFixture) verifyShop(ctx context.Context) error {
+	if f.checkShop != nil {
+		return f.checkShop(ctx)
+	}
+	return nil
+}
+
+func testProfile(copper uint32) majsoul.Profile {
+	return majsoul.Profile{AccountID: 42, Copper: copper, CopperKnown: true,
+		FourPlayer: majsoul.Level{ID: 10401}, FourPlayerPresent: true,
+		ThreePlayer: majsoul.Level{ID: 20301}, ThreePlayerPresent: true}
+}
+
+func (f *rewardFixture) Wallet() majsoul.Wallet {
+	return majsoul.Wallet{Copper: f.profile.Copper, Known: f.profile.CopperKnown}
 }
 
 func (f *rewardFixture) CheckWriteVersion(context.Context) error {
@@ -41,6 +59,9 @@ func (f *rewardFixture) MonthTicket(context.Context) (majsoul.MonthTicket, error
 		return majsoul.MonthTicket{}, nil
 	}
 	v := majsoul.MonthTicket{ID: 2010, ExpiresAt: ticketTime(250000)}
+	if f.fault == "month without product ID" {
+		v.ID = 0
+	}
 	if f.paid {
 		v.LastClaimedAt = ticketTime(162000)
 	}
@@ -87,9 +108,12 @@ func (f *rewardFixture) Actions(names ...string) (lobby.Actions, error) {
 		}
 		switch name {
 		case catalog.PayMonthTicket:
+			if _, ok := req.(*lq.ReqCommon); !ok || proto.Size(req) != 0 {
+				f.t.Fatal("payMonthTicket must use the empty SDK request")
+			}
 			f.paid = true
 			receipt := res.(*lq.ResPayMonthTicket)
-			receipt.ResourceId, receipt.ResourceCount = 2, 60
+			receipt.ResourceId, receipt.ResourceCount = 100001, 60
 		case catalog.BuyFromZHP:
 			goods := req.(*lq.ReqBuyFromZHP)
 			if goods.Count != 1 || f.shops != len(f.bought)+1 {
@@ -141,6 +165,10 @@ type delayedWallet struct {
 	reported uint32
 }
 
+func (f *delayedWallet) Wallet() majsoul.Wallet {
+	return majsoul.Wallet{Copper: f.reported, Known: true}
+}
+
 func (f *delayedWallet) Profile(ctx context.Context) (majsoul.Profile, error) {
 	p, err := f.rewardFixture.Profile(ctx)
 	p.Copper = f.reported
@@ -155,13 +183,13 @@ func (f *delayedWallet) ReviveCoin(ctx context.Context) (majsoul.ReviveCoin, err
 func TestDelayedBalanceAfterGiftAndRevive(t *testing.T) {
 	f := &delayedWallet{reported: 44000, rewardFixture: &rewardFixture{
 		t: t, noTicket: true, shelf: []majsoul.Good{{ID: 4}},
-		profile: majsoul.Profile{AccountID: 42, Copper: 44000, FourPlayer: majsoul.Level{ID: 10401}},
+		profile: testProfile(44000),
 	}}
 	m := Manager{t.TempDir()}
 	var balances []int
 	p := m.rewards(Settings{AutoBuyGifts: true, MonthTicket: true}, func() error { f.checks++; return nil },
-		func(s Snapshot) { balances = append(balances, s.Balance) })
-	p.checkShop = func(context.Context) error { return nil }
+		func(s Snapshot) error { balances = append(balances, s.balance()); return nil })
+
 	_, err := p.runFresh(t.Context(), f, Snapshot{accountID: 42})
 	if err != nil || !f.claimed || !slices.Equal(balances, []int{44000, 29000, 14000, 32000}) ||
 		!slices.Equal(f.writes, []string{catalog.BuyFromZHP, catalog.BuyFromZHP, catalog.GainReviveCoin}) {
@@ -177,14 +205,14 @@ func TestNoPassDoesNotAffectReviveResult(t *testing.T) {
 	}{
 		{"claimed", nil, true, false},
 		{"already collected", &majsoul.RPCError{Method: catalog.GainReviveCoin, Code: 2001}, true, false},
-		{"over limit", &majsoul.RPCError{Method: catalog.GainReviveCoin, Code: 2002}, false, false},
+		{"over limit", &majsoul.RPCError{Method: catalog.GainReviveCoin, Code: 2002}, false, true},
 		{"unknown rejection", &majsoul.RPCError{Method: catalog.GainReviveCoin, Code: 99}, false, true},
 		{"wrong method", &majsoul.RPCError{Method: catalog.PayMonthTicket, Code: 2002}, false, true},
 		{"lost reply", majsoul.ErrDisconnected, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &rewardFixture{t: t, noTicket: true, coinError: tc.fail,
-				profile: majsoul.Profile{AccountID: 42, Copper: 12000, FourPlayer: majsoul.Level{ID: 10401}}}
+				profile: testProfile(12000)}
 			m := Manager{t.TempDir()}
 			p := m.rewards(Settings{MonthTicket: true}, func() error { f.checks++; return nil }, m.cacheAccount)
 			var status []ticketInfo
@@ -204,13 +232,13 @@ func TestNoPassDoesNotAffectReviveResult(t *testing.T) {
 func TestReviveRejectedAfterConfirmedPurchase(t *testing.T) {
 	m := Manager{t.TempDir()}
 	f := &rewardFixture{t: t, noTicket: true, shelf: []majsoul.Good{{ID: 4}},
-		profile:   majsoul.Profile{AccountID: 42, Copper: 44000, FourPlayer: majsoul.Level{ID: 10401}},
+		profile:   testProfile(44000),
 		coinError: &majsoul.RPCError{Method: catalog.GainReviveCoin, Code: 2002}}
 	p := m.rewards(Settings{MonthTicket: true, AutoBuyGifts: true}, func() error { f.checks++; return nil }, m.cacheAccount)
-	p.checkShop = func(context.Context) error { return nil }
+
 	text, err := p.runFresh(t.Context(), f, Snapshot{accountID: 42})
 	want := []string{catalog.BuyFromZHP, catalog.BuyFromZHP, catalog.GainReviveCoin}
-	if err != nil || !slices.Equal(f.writes, want) || !strings.Contains(text, formatCoins(30000)) ||
+	if !errors.Is(err, errReviveRefused) || m.accountView().BalanceKnown || !slices.Equal(f.writes, want) || !strings.Contains(text, formatCoins(30000)) ||
 		strings.Contains(text, "月卡") || strings.Contains(text, "2002") || m.accountView().Claimed {
 		t.Fatalf("writes=%v result=%q err=%v", f.writes, text, err)
 	}
@@ -233,6 +261,7 @@ func TestSDKRewards(t *testing.T) {
 		{"disabled purchase", 34000, false, false, nil, true},
 		{"direct claim with gift purchasing disabled", 16000, false, false, []string{claim}, true},
 		{"month and multiple purchases", 34000, true, true, []string{month, buy, buy, claim}, true},
+		{"month without product ID", 34000, true, true, []string{month, buy, buy, claim}, true},
 		{"bad catalog", 34000, true, false, nil, false},
 		{"unknown protocol", 34000, true, false, nil, false},
 		{"lost purchase receipt", 34000, true, false, []string{buy}, false},
@@ -247,7 +276,7 @@ func TestSDKRewards(t *testing.T) {
 		{"unconfirmed revive", 12000, false, false, []string{claim}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := &rewardFixture{t: t, fault: tc.name, shelf: []majsoul.Good{{ID: 2}, {ID: 4}}, profile: majsoul.Profile{AccountID: 42, Copper: tc.balance, FourPlayer: majsoul.Level{ID: 10401}}}
+			f := &rewardFixture{t: t, fault: tc.name, shelf: []majsoul.Good{{ID: 2}, {ID: 4}}, profile: testProfile(tc.balance)}
 			var balances []int
 			plan := rewardPlan{manager: Manager{t.TempDir()}, buy: tc.buy, month: tc.month, beforeWrite: func() error {
 				f.checks++
@@ -255,13 +284,14 @@ func TestSDKRewards(t *testing.T) {
 					return errors.New("paused")
 				}
 				return nil
-			}, observe: func(v Snapshot) { balances = append(balances, v.Balance) }, checkShop: func(context.Context) error {
+			}, observe: func(v Snapshot) error { balances = append(balances, v.balance()); return nil }}
+			f.checkShop = func(context.Context) error {
 				if tc.name == "bad catalog" {
 					return errors.New("hash changed")
 				}
 				return nil
-			}}
-			_, err := plan.run(t.Context(), f, fromProfile(f.profile, false))
+			}
+			_, err := plan.run(t.Context(), f, fromProfile(f.profile, majsoul.GameIdle, f.Wallet()))
 			for _, id := range f.bought {
 				if id != 4 {
 					t.Fatal("wrong green gift", id)
@@ -313,10 +343,10 @@ func TestSDKGiftOrderAndBalances(t *testing.T) {
 		{"no affordable stock", 44000, []majsoul.Good{{ID: 14}, {ID: 5, Bought: 4}, {ID: 23}}, nil, nil, errGiftStock},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := &rewardFixture{t: t, shelf: tc.shelf, profile: majsoul.Profile{AccountID: 42, Copper: tc.start, FourPlayer: majsoul.Level{ID: 10401}}}
+			f := &rewardFixture{t: t, shelf: tc.shelf, profile: testProfile(tc.start)}
 			var got []int
-			p := rewardPlan{manager: Manager{t.TempDir()}, buy: true, beforeWrite: func() error { f.checks++; return nil }, checkShop: func(context.Context) error { return nil }, observe: func(a Snapshot) { got = append(got, a.Balance) }}
-			_, err := p.run(t.Context(), f, fromProfile(f.profile, false))
+			p := rewardPlan{manager: Manager{t.TempDir()}, buy: true, beforeWrite: func() error { f.checks++; return nil }, observe: func(a Snapshot) error { got = append(got, a.balance()); return nil }}
+			_, err := p.run(t.Context(), f, fromProfile(f.profile, majsoul.GameIdle, f.Wallet()))
 			if !errors.Is(err, tc.wantErr) || !slices.Equal(f.bought, tc.want) || !slices.Equal(got, tc.balances) || f.claimed != (len(tc.balances) > 0) {
 				t.Fatalf("purchases=%v balances=%v claimed=%t err=%v", f.bought, got, f.claimed, err)
 			}
@@ -334,14 +364,14 @@ func TestManualAndScheduledGiftLimit(t *testing.T) {
 	s := Settings{AutoBuyGifts: true}
 	run := func(manual bool, balance uint32, fault string, bought int, claimed, wantErr bool) {
 		t.Helper()
-		f := &rewardFixture{t: t, fault: fault, profile: majsoul.Profile{AccountID: 42, Copper: balance, FourPlayer: majsoul.Level{ID: 10401}}, shelf: []majsoul.Good{{ID: 12}, {ID: 4}}}
+		f := &rewardFixture{t: t, fault: fault, profile: testProfile(balance), shelf: []majsoul.Good{{ID: 12}, {ID: 4}}}
 		p := m.rewards(s, func() error { f.checks++; return nil }, m.cacheAccount)
-		p.checkShop = func(context.Context) error { return nil }
+
 		var err error
 		if manual {
-			_, err = p.runFresh(t.Context(), f, Snapshot{accountID: 42, Balance: 999999, Claimed: true})
+			_, err = p.runFresh(t.Context(), f, Snapshot{accountID: 42, wallet: majsoul.Wallet{Known: true, Copper: 999999}, Claimed: true})
 		} else {
-			_, err = p.run(t.Context(), f, fromProfile(f.profile, false))
+			_, err = p.run(t.Context(), f, fromProfile(f.profile, majsoul.GameIdle, f.Wallet()))
 		}
 		if (err != nil) != wantErr || len(f.bought) != bought || f.claimed != claimed || (!claimed && len(f.writes) != bought) {
 			t.Fatalf("manual=%v balance=%d purchases=%v claimed=%t writes=%v err=%v", manual, balance, f.bought, f.claimed, f.writes, err)
@@ -371,11 +401,11 @@ func TestRunFreshChecksBeforeWriting(t *testing.T) {
 		{"account changed", false, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := &rewardFixture{t: t, fault: tc.name, claimed: tc.claimed, playing: tc.playing, profile: majsoul.Profile{AccountID: 42, Copper: 44000, FourPlayer: majsoul.Level{ID: 10401}}}
+			f := &rewardFixture{t: t, fault: tc.name, claimed: tc.claimed, playing: tc.playing, profile: testProfile(44000)}
 			m := Manager{t.TempDir()}
 			p := m.rewards(Settings{AutoBuyGifts: true}, func() error { t.Fatal("stale account caused a write"); return nil }, m.cacheAccount)
-			p.checkShop = func(context.Context) error { t.Fatal("unexpected purchase preflight"); return nil }
-			_, err := p.runFresh(t.Context(), f, Snapshot{accountID: 42, Rank: 4, Balance: 12000})
+			f.checkShop = func(context.Context) error { t.Fatal("unexpected purchase preflight"); return nil }
+			_, err := p.runFresh(t.Context(), f, testAccount(12000))
 			if (err != nil) != tc.wantErr || len(f.writes) != 0 || f.profiles != 1 || f.shops != 0 {
 				t.Fatal(f.writes, err)
 			}
@@ -389,9 +419,9 @@ func TestRunFreshChecksBeforeWriting(t *testing.T) {
 func TestUnconfirmedOrderCannotBeRepeated(t *testing.T) {
 	m := Manager{t.TempDir()}
 	for _, fault := range []string{"lost purchase receipt", ""} {
-		f := &rewardFixture{t: t, fault: fault, profile: majsoul.Profile{AccountID: 42, Copper: 44000, FourPlayer: majsoul.Level{ID: 10401}}, shelf: []majsoul.Good{{ID: 4}}}
+		f := &rewardFixture{t: t, fault: fault, profile: testProfile(44000), shelf: []majsoul.Good{{ID: 4}}}
 		p := m.rewards(Settings{AutoBuyGifts: true}, func() error { f.checks++; return nil }, m.cacheAccount)
-		p.checkShop = func(context.Context) error { return nil }
+
 		_, err := p.runFresh(t.Context(), f, Snapshot{accountID: 42})
 		if err == nil || f.claimed || (fault != "" && len(f.writes) != 1) || (fault == "" && (f.shops != 0 || len(f.writes) != 0)) {
 			t.Fatal(f.writes, err)
@@ -407,9 +437,9 @@ func (*resetRewardFixture) ServerTime(context.Context) (time.Time, error) {
 
 func TestStopsBeforeGiftOrderAtGameDayBoundary(t *testing.T) {
 	m := Manager{t.TempDir()}
-	f := &resetRewardFixture{&rewardFixture{t: t, profile: majsoul.Profile{AccountID: 42, Copper: 44000, FourPlayer: majsoul.Level{ID: 10401}}, shelf: []majsoul.Good{{ID: 4}}}}
+	f := &resetRewardFixture{&rewardFixture{t: t, profile: testProfile(44000), shelf: []majsoul.Good{{ID: 4}}}}
 	p := m.rewards(Settings{AutoBuyGifts: true}, func() error { f.checks++; return nil }, m.cacheAccount)
-	p.checkShop = func(context.Context) error { t.Fatal("unexpected purchase preflight"); return nil }
+	f.checkShop = func(context.Context) error { t.Fatal("unexpected purchase preflight"); return nil }
 	ctx, cancel := context.WithTimeout(t.Context(), rewardTimeout)
 	defer cancel()
 	_, err := p.runFresh(ctx, f, Snapshot{accountID: 42})

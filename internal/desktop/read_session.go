@@ -21,7 +21,16 @@ type gameConnection interface {
 	BalanceChanges() <-chan struct{}
 }
 
-type sdkConnection struct{ *majsoul.Client }
+type sdkConnection struct {
+	*majsoul.Client
+	network gatewayAccess
+	prefs   networkPreferences
+}
+
+func (c *sdkConnection) Close() error {
+	defer c.network.CloseIdleConnections()
+	return c.Client.Close()
+}
 
 // The window serializes its queries and explicit reward execution on one socket.
 // The idle timer only closes the exact socket it was created for. It never
@@ -96,6 +105,14 @@ func (q *readSession) open(ctx context.Context, mode readMode) (bool, error) {
 			active = false
 		default:
 		}
+		if live, ok := q.client.(*sdkConnection); ok {
+			prefs, e := q.m.networkSettings()
+			if e != nil {
+				q.close()
+				return false, e
+			}
+			active = active && prefs == live.prefs
+		}
 		if active && same {
 			return true, nil
 		}
@@ -117,7 +134,7 @@ func (q *readSession) open(ctx context.Context, mode readMode) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	c, a, err := login(ctx, cred, nil)
+	c, a, err := q.m.login(ctx, cred, nil)
 	if err != nil {
 		if ctx.Err() == nil {
 			q.blocked = errors.New("上次连接未成功，请点刷新重新连接")

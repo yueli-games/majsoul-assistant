@@ -57,6 +57,7 @@ const (
 type desk struct {
 	m                  Manager
 	updates            *updateView
+	network            *networkView
 	gallery            *galleryView
 	session            readSession
 	ctx                *ui.Context
@@ -103,8 +104,8 @@ func deskView(m Manager, smoke bool) *desk {
 	lifetime, cancel := context.WithCancel(context.Background())
 	d := &desk{
 		gallery: newGallery(),
-		updates: newUpdateView(m),
-		m:       m, session: readSession{m: m}, ctx: ui.Current(), lifetime: lifetime, page: ui.NewSignal(homePage), back: ui.NewSignal(homePage),
+		updates: newUpdateView(m), network: newNetworkView(),
+		m: m, session: readSession{m: m}, ctx: ui.Current(), lifetime: lifetime, page: ui.NewSignal(homePage), back: ui.NewSignal(homePage),
 		account: ui.NewSignal(cached), refreshError: ui.NewSignal(""), connected: ui.NewSignal(have), editing: ui.NewSignal(!have),
 		email: ui.NewSignal(""), password: ui.NewSignal(""),
 		busy: ui.NewSignal(""), notice: ui.NewSignal(""), nextRun: ui.NewSignal(m.planText()),
@@ -142,6 +143,7 @@ func deskView(m Manager, smoke bool) *desk {
 	ui.OnCleanup(func() {
 		cancel()
 		d.updates.close()
+		d.network.close()
 		d.gallery.close()
 		d.unscheduleRead()
 		if d.hideNotice != nil {
@@ -160,6 +162,7 @@ func (d *desk) render() {
 	size := d.ctx.Size()
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(ink), s.TextColor(cream)).Children(func() {
 		d.updateDialog()
+		d.networkDialog()
 		ui.Shortcut(0, ui.KeyEscape, d.escape)
 		ui.DynamicOn(d.page.Get, func(p page) {
 			if p == homePage {
@@ -516,7 +519,7 @@ func (d *desk) readWallet(mode readMode) {
 		id := d.session.account.accountID
 		return func() {
 			if err != nil {
-				d.refreshError.Set(err.Error())
+				d.connectionFailed(err)
 				return
 			}
 			if id != 0 {
@@ -577,7 +580,7 @@ func (d *desk) startRead(list string, automatic bool) {
 					d.results[spec.Key].Set(&queryResult{Tool: spec.Key, Checked: time.Now(), Error: err.Error()})
 				}
 				if len(plan) > 1 && d.page.Peek() == homePage {
-					d.refreshError.Set(err.Error())
+					d.connectionFailed(err)
 				} else if len(plan) > 1 {
 					d.notice.Set(err.Error())
 				}

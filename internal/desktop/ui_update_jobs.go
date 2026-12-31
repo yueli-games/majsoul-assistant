@@ -214,7 +214,7 @@ func (d *desk) checkForUpdate(automatic bool) {
 			u.offer.Set(offer)
 			u.phase.Set(updateAvailable)
 			// Don't interrupt entry of login details, an edit, or a game task.
-			if u.autoDialog && !d.working() && !d.form.dirty() && !d.editing.Peek() && !d.gallery.syncing.Peek() {
+			if u.autoDialog && !d.network.open.Peek() && !d.working() && !d.form.dirty() && !d.editing.Peek() && !d.gallery.syncing.Peek() {
 				u.open.Set(true)
 			}
 		})

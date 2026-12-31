@@ -464,7 +464,7 @@ func (q *readSession) remember(parent context.Context, mail, pass string) (strin
 	ctx, cancel := context.WithTimeout(parent, 55*time.Second)
 	defer cancel()
 	q.close()
-	client, account, e := sessionFirst(ctx, cred, nil)
+	client, account, e := m.sessionFirst(ctx, cred, nil)
 	if e != nil {
 		return "", e
 	}
@@ -503,7 +503,7 @@ func (m Manager) run(mode string) (string, error) {
 		if err != nil {
 			return nil, Snapshot{}, err
 		}
-		return sessionFirst(ctx, credential, before)
+		return m.sessionFirst(ctx, credential, before)
 	})
 }
 

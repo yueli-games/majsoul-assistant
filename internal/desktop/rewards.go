@@ -16,10 +16,10 @@ const shopHash = "27289fd5a0fcdb5c1afe2e2a48c9190bce9870b15525e9f0ffad2bc08059bd
 const amount = 18000
 const rewardTimeout = 110 * time.Second
 
-func (*sdkConnection) verifyShop(ctx context.Context) error {
+func (c *sdkConnection) verifyShop(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	hash, err := majsoul.DXTShopHash(ctx)
+	hash, err := c.DXTShopHash(ctx)
 	if err != nil {
 		return gameError(err)
 	}

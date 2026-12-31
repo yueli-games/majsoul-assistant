@@ -38,6 +38,7 @@ func Run() {
 --status                 查询铜币和复活币状态
 --probe                  检查公开配置与网关握手，不登录
 --probe-timing           检查公开配置和握手耗时，不登录
+--diagnose               输出可复制的网络检测报告，不登录
 
 查询需要先在窗口中验证账户。登录可能使游戏下线，请避开对局。`)
 		return
@@ -54,35 +55,53 @@ func Run() {
 		}
 		return
 	}
-	if arg == "--probe-timing" {
+	m, e := newManager()
+	if e != nil {
+		log.Fatal(e)
+	}
+	if arg == "--diagnose" {
+		p, e := m.networkSettings()
+		if e != nil {
+			log.Fatal(e)
+		}
+		report := diagnose(context.Background(), p)
+		fmt.Println(report.text())
+		if !report.passed() {
+			os.Exit(1)
+		}
+		return
+	}
+	if arg == "--probe" || arg == "--probe-timing" {
 		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 		defer cancel()
+		n, err := m.gameNetwork(ctx)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer n.CloseIdleConnections()
+		if arg == "--probe" {
+			v, err := n.Probe(ctx, nil)
+			if err != nil {
+				log.Fatal(gameError(err))
+			}
+			fmt.Printf("Go 客户端无账号握手通过  WebGL %s  资源 %s\n", v.Package, v.Resource)
+			return
+		}
 		measured := time.Now()
-		warmGatewayConfig(ctx)
+		cfg, err := n.publicConfigForLogin(ctx)
+		if err != nil {
+			log.Fatal(gameError(err))
+		}
 		cold := time.Since(measured)
 		measured = time.Now()
-		_, e := withGateway(ctx, func(ctx context.Context, gateway majsoul.Gateway) (majsoul.Version, error) {
-			return gateway.Probe(ctx)
-		})
+		_, e := routeWithRecovery(ctx, cfg, func(ctx context.Context, gateway majsoul.Gateway) (majsoul.Gateway, error) {
+			return n.Probe(ctx, &gateway)
+		}, n.renew)
 		if e != nil {
 			log.Fatal(gameError(e))
 		}
 		fmt.Printf("public_config_ms=%d warm_gateway_ms=%d (no account login)\n", cold.Milliseconds(), time.Since(measured).Milliseconds())
 		return
-	}
-	if arg == "--probe" {
-		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
-		defer cancel()
-		v, e := majsoul.Probe(ctx)
-		if e != nil {
-			log.Fatal(gameError(e))
-		}
-		fmt.Printf("Go 客户端无账号握手通过  WebGL %s  资源 %s\n", v.Package, v.Resource)
-		return
-	}
-	m, e := newManager()
-	if e != nil {
-		log.Fatal(e)
 	}
 	switch arg {
 	case "--tick", "--status":
@@ -108,7 +127,7 @@ func Run() {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
 			defer cancel()
-			warmGatewayConfig(ctx)
+			m.warmGatewayConfig(ctx)
 		}()
 		desktop(m, false)
 	default:

@@ -98,7 +98,10 @@ func (d *desk) loginPanel(l layout) {
 			sprite(tileIcon, l.height(31, 42))
 			ui.Text("登录授权").Style(heading(l.height(21, 26)))
 			ui.Box().Style(flex())
-			ui.Text("国际中文服").Style(s.FontSize(13), s.TextColor(gold))
+			if !l.narrow {
+				ui.Text("国际中文服").Style(s.FontSize(13), s.TextColor(gold))
+			}
+			d.networkButton(31)
 		})
 		divider()
 		ui.Text("保存后启动助手会登录游戏，请先结束对局。").Style(s.FontSize(13), s.TextColor(soft))
@@ -222,9 +225,12 @@ func (d *desk) homeNotice(l layout) {
 	ui.Row().Style(s.Position(s.Absolute), s.Left(l.width(8, 16, 24)), s.Bottom(l.height(14, 24)),
 		s.Width(s.Percent(l.width(34, 38, 41))), s.MaxWidth(300), s.Padding(12, 8, 12, 13), s.Gap(5), s.Align(s.Center)).
 		Draw(frame(dark)).Children(func() {
-		ui.Text(func() string {
-			return strings.ReplaceAll(d.notice.Get(), " · ", "\n")
-		}).Style(flex(), s.FontSize(l.width(13, 14, 15)), s.LineHeight(1.45), s.MaxLines(8)).Selectable().Tooltip(d.notice)
+		ui.Column().Style(flex(), s.Gap(6)).Children(func() {
+			ui.Text(func() string {
+				return strings.ReplaceAll(d.notice.Get(), " · ", "\n")
+			}).Style(s.Width(s.Fill), s.FontSize(l.width(13, 14, 15)), s.LineHeight(1.45), s.MaxLines(8)).Selectable().Tooltip(d.notice)
+			ui.Show(func() bool { return d.refreshError.Get() != "" && d.notice.Get() == d.refreshError.Get() }, func() { d.networkButton(30) })
+		})
 		ui.ButtonBase().Label("关闭提示").Tooltip("关闭提示").OnClick(d.dismissNotice).
 			Style(s.Width(24), s.Height(28), s.Cursor(s.CursorPointer)).Children(func() { glyph(dismissIcon, 19, gold) })
 	})

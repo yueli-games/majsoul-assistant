@@ -64,7 +64,10 @@ func gameError(err error) error {
 		return nil
 	}
 	var rpc *majsoul.RPCError
+	var problem *majsoul.NetworkError
 	switch {
+	case errors.As(err, &problem):
+		return networkProblem(problem)
 	case errors.As(err, &rpc):
 		return fmt.Errorf("%s 被服务器拒绝（%d）", rpc.Method, rpc.Code)
 	case errors.Is(err, majsoul.ErrSignedOut):
@@ -111,18 +114,27 @@ func (m Manager) gameCredentials() (majsoul.Credentials, error) {
 
 // The scheduler's check runs after the gateway handshake. A gateway error
 // does not consume the day's login attempt.
-func login(ctx context.Context, cred majsoul.Credentials, beforeLogin func() error) (gameConnection, Snapshot, error) {
-	c, err := withGateway(ctx, func(ctx context.Context, cfg majsoul.Gateway) (*majsoul.Client, error) {
-		client, e := majsoul.LoginWithOptions(ctx, cred, majsoul.LoginOptions{Gateway: &cfg, BeforeLogin: beforeLogin})
+func (m Manager) login(ctx context.Context, cred majsoul.Credentials, beforeLogin func() error) (gameConnection, Snapshot, error) {
+	p, err := m.networkSettings()
+	if err != nil {
+		return nil, Snapshot{}, err
+	}
+	n, err := p.network(ctx)
+	if err != nil {
+		return nil, Snapshot{}, err
+	}
+	c, err := withGateway(ctx, n, func(ctx context.Context, cfg majsoul.Gateway) (*majsoul.Client, error) {
+		client, e := n.Login(ctx, cred, majsoul.LoginOptions{Gateway: &cfg, BeforeLogin: beforeLogin})
 		if e == nil {
 			versionedConfig.replace(cfg, client.Gateway())
 		}
 		return client, e
 	})
 	if err != nil {
-		return nil, Snapshot{}, loginFailure(ctx, err, renewGatewayConfig)
+		defer n.CloseIdleConnections()
+		return nil, Snapshot{}, loginFailure(ctx, err, n.renew)
 	}
-	return &sdkConnection{c}, fromProfile(c.InitialProfile(), c.GameAtLogin(), c.Wallet()), nil
+	return &sdkConnection{Client: c, network: n, prefs: p}, fromProfile(c.InitialProfile(), c.GameAtLogin(), c.Wallet()), nil
 }
 
 // Version rejection is a completed login attempt. Only refresh public
@@ -139,8 +151,8 @@ func loginFailure(ctx context.Context, err error, renew func(context.Context) (m
 }
 
 // Only account setup and rewards require a successful revive query.
-func sessionFirst(ctx context.Context, cred majsoul.Credentials, beforeLogin func() error) (gameConnection, Snapshot, error) {
-	c, s, err := login(ctx, cred, beforeLogin)
+func (m Manager) sessionFirst(ctx context.Context, cred majsoul.Credentials, beforeLogin func() error) (gameConnection, Snapshot, error) {
+	c, s, err := m.login(ctx, cred, beforeLogin)
 	if err != nil {
 		return nil, Snapshot{}, err
 	}

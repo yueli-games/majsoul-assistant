@@ -144,6 +144,9 @@ func (d *desk) nightPage(l layout, p page) {
 						}).Style(s.FontSize(13), s.TextColor(gold))
 						d.historyButton(l)
 					}
+					if p == helpPage {
+						d.networkButton(34)
+					}
 					if p == historyPage {
 						ui.Text("本机最近 25 次").Style(s.TextColor(gold), s.FontSize(13))
 					}
@@ -195,7 +198,7 @@ func choices(selected *ui.Signal[int], labels ...string) {
 func (d *desk) preferences(l layout) {
 	f := d.form
 	gap := l.height(7, 15)
-	if d.ctx.Size().Get().Height < 700 {
+	if d.ctx.Size().Peek().Height < 700 {
 		gap = min(gap, 8)
 	}
 	scrollBody(gap, func() {
@@ -233,6 +236,7 @@ func (d *desk) preferences(l layout) {
 	divider()
 	ui.Row().Style(fullRow(8), s.NoShrink(true)).Children(func() {
 		d.updateButton()
+		d.networkButton(38)
 		ui.Text(func() string {
 			if d.busy.Get() == "正在保存" {
 				return "正在保存…"

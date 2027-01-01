@@ -11,8 +11,8 @@ import (
 var signalIcon = lineIcon("M2 8Q12 -1 22 8M5 12Q12 5 19 12M8 16Q12 12 16 16M12 20V20.3")
 
 func (d *desk) networkButton(h float32) {
-	iconButton("网络检测", signalIcon, dark, h, 14, d.openNetwork, s.Padding(0, 10), s.NoShrink(true)).
-		Tooltip("检查雀魂连接、调整代理或粘贴报告。无需登录")
+	iconButton("代理设置", signalIcon, dark, h, 14, d.openNetwork, s.Padding(0, 10), s.NoShrink(true)).
+		Tooltip("选择雀魂的连接方式，检测网络或查看报告")
 }
 
 func (d *desk) networkDialog() {
@@ -24,14 +24,14 @@ func (d *desk) networkDialog() {
 	})
 	ui.DialogBase(v.open, func(back, box ui.Element) {
 		back.Style(s.Background(ink.Alpha(.72)))
-		box.Label("雀魂网络检测").Draw(frame(panel)).Style(s.Width(s.Percent(94)), s.MaxWidth(640), s.Height(s.Percent(94)), s.MaxHeight(555),
+		box.Label("雀魂代理设置").Draw(frame(panel)).Style(s.Width(s.Percent(94)), s.MaxWidth(640), s.Height(s.Percent(94)), s.MaxHeight(555),
 			s.TextColor(cream), s.Padding(18, 22), s.Gap(10))
 		ui.Row().Style(fullRow(10), s.NoShrink(true)).Children(func() {
 			glyph(signalIcon, 25, gold)
-			ui.Text("网络检测").Style(heading(22))
-			ui.Text("免登录").Style(s.FontSize(13), s.TextColor(jade))
+			ui.Text("代理设置").Style(heading(22))
+			ui.Text("仅用于雀魂连接").Style(s.FontSize(13), s.TextColor(soft))
 			ui.Box().Style(flex())
-			ui.ButtonBase().Label("关闭网络检测").Tooltip("关闭").OnClick(func() { v.open.Set(false) }).
+			ui.ButtonBase().Label("关闭代理设置").Tooltip("关闭").OnClick(func() { v.open.Set(false) }).
 				Style(s.Width(28), s.Height(28), s.Cursor(s.CursorPointer)).Children(func() { glyph(dismissIcon, 19, gold) })
 		})
 		divider()
@@ -76,10 +76,10 @@ func (d *desk) networkDialog() {
 						ui.Box().Style(s.Grow(1))
 						ui.Row().Style(fullRow(11), s.Justify(s.Center)).Children(func() {
 							sprite(tileIcon, 42)
-							ui.Text("检查雀魂连接").Style(heading(20), s.TextColor(gold))
+							ui.Text("网络检测").Style(heading(20), s.TextColor(gold))
 						})
-						ui.Text("核对游戏版本，测试官方线路和网关握手。").Style(s.Width(s.Fill), s.TextAlign(s.Center), s.FontSize(14))
-						ui.Text("无需登录，也可粘贴他人的报告查看。").Style(s.Width(s.Fill), s.TextAlign(s.Center), s.FontSize(13), s.TextColor(soft))
+						ui.Text("按上面选中的方式检查版本和网关连接。").Style(s.Width(s.Fill), s.TextAlign(s.Center), s.FontSize(14))
+						ui.Text("检测无需登录，也不会修改当前设置。").Style(s.Width(s.Fill), s.TextAlign(s.Center), s.FontSize(13), s.TextColor(soft))
 						ui.Box().Style(s.Grow(1))
 						return
 					}

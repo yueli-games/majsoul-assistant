@@ -49,7 +49,6 @@ const (
 	settingsPage
 	helpPage
 	historyPage
-	galleryPage
 )
 
 // Window-scoped signals survive navigation. A resize or a local
@@ -78,7 +77,7 @@ type desk struct {
 	selected        *ui.Signal[toolKey]
 	group           *ui.Signal[int]
 	pending         toolKey
-	pendingWallet   bool
+	pendingHome     bool
 	stopPending     func()
 	results         map[toolKey]*ui.Signal[*queryResult]
 	loading         map[toolKey]*ui.Signal[bool]
@@ -87,10 +86,7 @@ type desk struct {
 	hideNotice      func()
 	accountID       uint64
 	loginFile       os.FileInfo
-	characterID     *ui.Signal[uint64]
 	characterSearch *ui.Signal[string]
-	previewSkin     *ui.Signal[uint64]
-	allCharacters   *ui.Signal[bool]
 }
 
 func deskView(m Manager, smoke bool) *desk {
@@ -113,8 +109,7 @@ func deskView(m Manager, smoke bool) *desk {
 		settings: ui.NewSignal(initial), form: newScheduleForm(initial),
 		selected: ui.NewSignal(keyRecords), group: ui.NewSignal(0), results: make(map[toolKey]*ui.Signal[*queryResult]),
 		loading:  make(map[toolKey]*ui.Signal[bool]),
-		progress: ui.NewSignal(queryProgress{}), characterID: ui.NewSignal[uint64](0), characterSearch: ui.NewSignal(""),
-		previewSkin: ui.NewSignal[uint64](0), allCharacters: ui.NewSignal(false),
+		progress: ui.NewSignal(queryProgress{}), characterSearch: ui.NewSignal(""),
 	}
 	for _, spec := range toolCatalog {
 		d.results[spec.Key] = ui.NewSignal[*queryResult](nil)
@@ -133,7 +128,7 @@ func deskView(m Manager, smoke bool) *desk {
 			d.stopPending = d.ctx.After(220*time.Millisecond, func() {
 				d.stopPending = nil
 				if d.page.Peek() == homePage && !d.editing.Peek() && !d.working() {
-					d.startRead("revive,month", true)
+					d.startRead(homeReads, true)
 				}
 			})
 		}
@@ -223,7 +218,7 @@ func (d *desk) watchLocalState() {
 						d.syncLocal()
 					}
 					if d.session.balanceChanged() {
-						d.readWallet(notificationRead)
+						d.readWallet()
 					}
 				})
 			}
@@ -237,7 +232,7 @@ func (d *desk) syncLocal() {
 	latest := lastRun(d.m)
 	if latest != d.latest.Peek() {
 		// A reward run may have changed the ticket, inventory and balance.
-		for _, key := range []toolKey{keyMonth, keyRevive, keyBag, keyShop} {
+		for _, key := range []toolKey{keyMonth, keyRevive, keyBag, keyShop, keyMail} {
 			d.results[key].Set(nil)
 		}
 	}
@@ -338,10 +333,6 @@ func (d *desk) escape() {
 		d.cancelQuery()
 	case d.page.Peek() == historyPage || d.page.Peek() == settingsPage || d.page.Peek() == helpPage:
 		d.returnToParent()
-	case d.page.Peek() == galleryPage:
-		d.openTool("")
-	case d.page.Peek() == toolsPage && d.selected.Peek() == keyCharacters && d.previewSkin.Peek() != 0:
-		d.previewSkin.Set(0)
 	case d.page.Peek() == toolsPage && d.selected.Peek() != "":
 		d.openTool("")
 	case d.page.Peek() != homePage:
@@ -364,7 +355,7 @@ func (d *desk) open(p page) {
 	}
 	if p == settingsPage || p == helpPage {
 		switch cur := d.page.Peek(); cur {
-		case homePage, toolsPage, galleryPage:
+		case homePage, toolsPage:
 			d.back.Set(cur)
 		}
 	}
@@ -372,7 +363,7 @@ func (d *desk) open(p page) {
 	if backFromTool && d.connected.Peek() && !d.editing.Peek() && !d.refreshingAll() && !d.loading[keyRevive].Peek() && !d.loading[keyShop].Peek() {
 		d.stopPending = d.ctx.After(220*time.Millisecond, func() {
 			d.stopPending = nil
-			d.pendingWallet = true
+			d.pendingHome = true
 			d.runPendingRead()
 		})
 	}
@@ -404,14 +395,14 @@ func (d *desk) unscheduleRead() {
 		d.stopPending = nil
 	}
 	d.pending = ""
-	d.pendingWallet = false
+	d.pendingHome = false
 }
 
 func (d *desk) runPendingRead() {
-	if d.pendingWallet && !d.working() {
-		d.pendingWallet = false
+	if d.pendingHome && !d.working() {
+		d.pendingHome = false
 		if d.lifetime.Err() == nil && d.page.Peek() == homePage && !d.editing.Peek() {
-			d.readWallet(automaticRead)
+			d.startRead(homeReads, true)
 		}
 		return
 	}
@@ -466,10 +457,7 @@ func (d *desk) cancelQuery() {
 
 func (d *desk) clearQueries() {
 	d.accountID = 0
-	d.characterID.Set(0)
 	d.characterSearch.Set("")
-	d.previewSkin.Set(0)
-	d.allCharacters.Set(false)
 	for _, v := range d.results {
 		v.Set(nil)
 	}
@@ -506,16 +494,13 @@ func (d *desk) query(list string) {
 	d.startRead(list, false)
 }
 
-func (d *desk) readWallet(mode readMode) {
+func (d *desk) readWallet() {
 	if d.working() || !d.connected.Peek() {
 		return
 	}
 	d.syncLogin()
-	if mode == automaticRead && d.accountID != 0 && d.session.freshProfile(d.account.Peek(), time.Now()) {
-		return
-	}
 	d.work("同步铜币", func() (func(), error) {
-		err := d.session.read(d.lifetime, mode, true, nil)
+		err := d.session.read(d.lifetime, notificationRead, true, nil)
 		id := d.session.account.accountID
 		return func() {
 			if err != nil {

@@ -9,9 +9,9 @@ import (
 )
 
 type manualResult struct {
-	accountID     uint64
-	message       string
-	revive, month *queryResult
+	accountID                uint64
+	message                  string
+	revive, month, mail, bag *queryResult
 }
 
 // A click authorizes the saved account and options shown in this window.
@@ -62,6 +62,12 @@ func (q *readSession) runNow(parent context.Context, s Settings, login os.FileIn
 	})
 	plan.observeTicket = func(t ticketInfo) {
 		result.month = &queryResult{Tool: keyMonth, Checked: time.Now(), Data: t}
+	}
+	plan.observeMail = func(box mailSummary) {
+		result.mail = &queryResult{Tool: keyMail, Checked: time.Now(), Data: box}
+	}
+	plan.observeBag = func(bag bagInfo) {
+		result.bag = &queryResult{Tool: keyBag, Checked: time.Now(), Data: bag}
 	}
 	result.message, err = plan.runFresh(ctx, q.client, q.account)
 	return result, err

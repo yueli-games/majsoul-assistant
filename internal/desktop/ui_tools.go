@@ -196,12 +196,9 @@ func (d *desk) toolHeader(l layout, key toolKey) {
 			}).Style(s.FontSize(l.width(12, 12, 14)), s.TextColor(gold), s.SingleLine(true)).Tooltip(checkedAt)
 		}
 		ui.Box().Style(flex())
-		if key == "" {
-			button("离线图鉴", azure, l.height(33, 39), l.width(13, 15, 17), func() { d.open(galleryPage) })
-		}
 		if key == keyCharacters || key == keyBag || key == keyShop || key == keyTasks {
 			ui.Show(func() bool { return !d.gallery.ready.Get() }, func() {
-				button("图鉴缓存", azure, 33, 14, func() { d.open(helpPage) }, s.Padding(0, 9))
+				button("缓存图标", azure, 33, 14, func() { d.open(helpPage) }, s.Padding(0, 9))
 			})
 		}
 		ui.Show(d.connected, func() {
@@ -353,7 +350,7 @@ func (d *desk) dataView(l layout, r *queryResult) {
 	case achievementInfo:
 		achievementView(l, data)
 	case mailSummary:
-		mailView(l, data)
+		d.mailView(l, data)
 	case friendsInfo:
 		friendView(l, data)
 	case coinInfo:

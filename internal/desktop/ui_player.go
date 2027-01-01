@@ -12,25 +12,11 @@ var starIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" v
 
 func (d *desk) playerCard(l layout) {
 	h := l.height(55, 74)
-	face := h - 2
-	if l.narrow {
-		face = min(face, 59)
-	}
 	width := s.Of(s.Width(l.width(0, 346, 382)), s.NoShrink(true))
 	if l.narrow {
 		width = s.Of(flex(), s.Grow(45), s.MaxWidth(335))
 	}
-	ui.Row().Style(width, s.Height(h), s.Align(s.Center), s.Gap(l.width(6, 10, 12)), s.Padding(0, l.width(11, 14, 16), 0, 2)).Draw(frame(dark)).Children(func() {
-		ui.DynamicOn(func() uint64 { return d.account.Get().AvatarID }, func(id uint64) {
-			if id == 0 {
-				return
-			}
-			ui.Box().Style(s.Width(face), s.Height(face), s.NoShrink(true), s.Padding(3), s.Radius(10), s.BorderColor(gold), s.BorderWidth(1.5), s.Background(bronze)).Children(func() {
-				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(ink), s.Radius(7)).Children(func() {
-					d.gallery.portrait(id, false)
-				})
-			})
-		})
+	ui.Row().Style(width, s.Height(h), s.Align(s.Center), s.Gap(l.width(5, 10, 12)), s.Padding(0, l.width(11, 16, 18))).Draw(frame(dark)).Children(func() {
 		ui.Column().Style(flex(), s.Gap(l.height(1, 5))).Children(func() {
 			ui.Row().Style(fullRow(5)).Children(func() {
 				ui.Text(func() string {
@@ -84,8 +70,8 @@ func rankBadge(l layout, mode string, level Level) {
 	} else if hasStars {
 		title = strings.TrimSuffix(name, []string{"", "一星", "二星", "三星"}[stars])
 	}
-	size := l.height(20, l.width(21, 24, 26))
-	ui.Row().Style(flex(), s.Align(s.Center), s.Gap(l.width(3, 5, 6))).Tooltip(fmt.Sprintf("%s麻   %s", mode, name)).Children(func() {
+	size := l.height(l.width(17, 20, 20), l.width(17, 24, 26))
+	ui.Row().Style(flex(), s.Align(s.Center), s.Gap(l.width(2, 5, 6))).Tooltip(fmt.Sprintf("%s麻   %s", mode, name)).Children(func() {
 		ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).
 			Draw(func(p *ui.Painter, r ui.Rect) {
 				cx, cy := r.Center().X, r.Center().Y
@@ -109,7 +95,7 @@ func rankBadge(l layout, mode string, level Level) {
 		if hasStars {
 			ui.Row().Style(s.Align(s.Center), s.Gap(0)).Children(func() {
 				for range stars {
-					glyph(starIcon, l.width(9, 12, 14), gold)
+					glyph(starIcon, l.width(8, 12, 14), gold)
 				}
 			})
 		}
@@ -119,10 +105,12 @@ func rankBadge(l layout, mode string, level Level) {
 func (d *desk) copperBalance(l layout) {
 	ui.Row().IgnoreInput(true).Style(
 		s.Height(l.width(35, 40, 45)), s.NoShrink(true), s.Align(s.Center),
-		s.Padding(0, l.width(12, 15, 17), 0, 5), s.Gap(l.width(5, 7, 9)),
+		s.Padding(0, l.width(9, 15, 17)), s.Gap(l.width(3, 7, 9)),
 		s.Background(ink.Alpha(.9)), s.Radius(24), s.BorderWidth(1.5), s.BorderColor(gold),
 	).Children(func() {
-		d.gallery.icon(copperPicture, l.width(28, 33, 38))
+		if !l.narrow {
+			d.gallery.icon(copperPicture, l.width(28, 33, 38))
+		}
 		ui.DynamicOn(func() string {
 			v := d.account.Get()
 			if v.Updated.IsZero() {
@@ -132,12 +120,10 @@ func (d *desk) copperBalance(l layout) {
 		}, func(amount string) {
 			size := l.width(17, 20, 23)
 			if l.medium && len(amount) > 9 {
-				size = l.width(14, 17, 20)
+				size = l.width(13, 17, 20)
 			}
 			ui.Text(amount).Style(s.FontWeight(s.Bold), s.FontSize(size), s.TextColor(gold), s.SingleLine(true))
 		})
-		if !l.narrow {
-			ui.Text("铜币").Style(heading(l.width(12, 14, 16)), s.TextColor(cream))
-		}
+		ui.Text("铜币").Style(heading(l.width(12, 14, 16)), s.TextColor(cream))
 	})
 }

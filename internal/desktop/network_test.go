@@ -152,7 +152,7 @@ func TestDiagnosticControlsAndClipboard(t *testing.T) {
 		checked <- p
 		return fixtureReport()
 	}
-	click("网络检测")
+	click("代理设置")
 	click("直连")
 	click("开始检测")
 	wait()
@@ -189,14 +189,14 @@ func TestDiagnosticControlsAndClipboard(t *testing.T) {
 	if d.network.report.Peek() != nil {
 		t.Fatal("published canceled result")
 	}
-	click("关闭网络检测")
+	click("关闭代理设置")
 	click("设置")
-	click("网络检测")
+	click("代理设置")
 	if d.network.value().Mode != customMode {
 		t.Fatal("did not reload choice")
 	}
 	click("开始检测")
-	click("关闭网络检测")
+	click("关闭代理设置")
 	wait()
 	if d.network.open.Peek() || d.network.report.Peek() != nil {
 		t.Fatal("detached worker updated the dialog")
@@ -294,7 +294,7 @@ func TestBrokenNetworkPreferenceRequiresExplicitChoice(t *testing.T) {
 	var d *desk
 	x := ui.NewTester(func() { d = deskView(m, true) }, 530, 500)
 	defer x.Close()
-	if err := x.Click("网络检测"); err != nil {
+	if err := x.Click("代理设置"); err != nil {
 		t.Fatal(err)
 	}
 	if d.network.value().Mode != "" || x.HasText("private-fixture") {

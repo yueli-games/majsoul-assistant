@@ -1,10 +1,12 @@
 package desktop
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/yueli-games/majsoul-go"
 )
 
 // Start with a real tool batch on the window's parked connection. Every
@@ -81,5 +83,88 @@ func TestFullShelfMustStillMatch(t *testing.T) {
 				t.Fatal("invalid shelf accepted or evidence mutated")
 			}
 		})
+	}
+}
+
+func TestHomeMailDoesNotInferSuccess(t *testing.T) {
+	now := time.Now()
+	expires := uint64(now.Unix())
+	d := desk{clock: ui.NewSignal(now), results: map[toolKey]*ui.Signal[*queryResult]{keyMail: ui.NewSignal[*queryResult](nil)}, loading: map[toolKey]*ui.Signal[bool]{keyMail: ui.NewSignal(false)}}
+	success := mailSummary{Count: 1, taken: true}
+	mixed := mailSummary{Count: 5, taken: true, Pending: []attachmentInfo{
+		{Slots: 3, Expires: expires}, {Slots: 2, Expires: expires + 1}, {Slots: 1}, {Slots: 1, Created: expires + 20},
+	}}
+	for _, tc := range []struct {
+		name               string
+		row                *queryResult
+		count              int
+		claimed, uncertain bool
+	}{
+		{"not queried", nil, 0, false, false},
+		{"empty", &queryResult{Checked: now, Data: mailSummary{}}, 0, false, false},
+		{"text only", &queryResult{Checked: now, Data: mailSummary{Count: 5}}, 0, false, false},
+		{"old", &queryResult{Checked: now.Add(-24 * time.Hour), Data: success}, 0, false, false},
+		{"failed", &queryResult{Checked: now, Data: success, Error: "synthetic"}, 0, false, false},
+		{"confirmed", &queryResult{Checked: now, Data: success}, 0, true, false},
+		{"pending wins", &queryResult{Checked: now, Data: mixed}, 2, false, false},
+		{"ambiguous", &queryResult{Checked: now, Data: mailSummary{Count: 2, taken: true, uncertain: true}}, 0, false, true},
+	} {
+		d.results[keyMail].Set(tc.row)
+		got := d.giftStatus()
+		if got.count != tc.count || got.claimed != tc.claimed || got.uncertain != tc.uncertain {
+			t.Fatal(tc.name, got)
+		}
+	}
+	d.results[keyMail].Set(&queryResult{Checked: now, Data: success})
+	d.loading[keyMail].Set(true)
+	if d.giftStatus().claimed {
+		t.Fatal("stale check during refresh")
+	}
+}
+
+func TestHomeMailUsesReadOnlyCacheAndClearsOnAccountChange(t *testing.T) {
+	m := Manager{t.TempDir()}
+	s := newPathSession(t, 45000)
+	s.box = majsoul.Mailbox{Total: 2, TakenIDs: []uint32{1}, Pending: []majsoul.PendingMail{{ID: 2, Slots: 2}}}
+	if err := m.cacheAccount(s.initial); err != nil {
+		t.Fatal(err)
+	}
+	if err := jsonSave(filepath.Join(m.Dir, "desktop-settings.json"), Settings{Mode: "fixed", Start: "10:00", MailAttachments: true}); err != nil {
+		t.Fatal(err)
+	}
+	q := s.parked(m)
+	var d *desk
+	x := ui.NewTester(func() { d = deskView(m, true) }, 530, 500)
+	defer x.Close()
+	d.session = *q
+	q.idle = nil
+	q.client = nil
+	d.syncLogin()
+	d.startRead(homeReads, true)
+	for until := time.Now().Add(2 * time.Second); d.working() && time.Now().Before(until); {
+		time.Sleep(time.Millisecond)
+		x.Frame()
+	}
+	if d.working() || d.giftStatus().count != 1 || s.mailReads != 1 {
+		t.Fatal("missing home mail result")
+	}
+	if err := x.Click("邮件礼包"); err != nil {
+		t.Fatal(err)
+	}
+	d.unscheduleRead()
+	if d.selected.Peek() != keyMail || d.page.Peek() != toolsPage {
+		t.Fatal("wrong destination")
+	}
+	d.pending = keyMail
+	d.runPendingRead()
+	if d.working() || s.mailReads != 1 || len(s.grants) != 0 || len(s.writes) != 0 {
+		t.Fatal("gift navigation performed extra RPC")
+	}
+	if err := atomic(filepath.Join(m.Dir, "desktop-login"), []byte("different synthetic login")); err != nil {
+		t.Fatal(err)
+	}
+	d.syncLogin()
+	if d.giftStatus().count != 0 || d.results[keyMail].Peek() != nil {
+		t.Fatal("cross-account mail badge")
 	}
 }

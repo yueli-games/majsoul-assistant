@@ -102,10 +102,26 @@ func friendView(l layout, v friendsInfo) {
 	facts(l, friendsIcon, fmt.Sprintf("%d 位友人在线", v.Online), values, "这里只显示汇总数量，不保存友人名单或对局编号。")
 }
 
-func mailView(l layout, v mailSummary) {
-	stats(l, stat{"邮件", fmt.Sprint(v.Count)}, stat{"有待领附件", fmt.Sprint(len(v.Pending))})
-	if len(v.Pending) == 0 {
-		emptyTool(mailIcon, "没有待领附件", "这里只统计附件，不展示邮件正文。")
+func (d *desk) mailView(l layout, v mailSummary) {
+	rows := v.availableAt(d.clock.Get())
+	hint := "收到新邮件后，点「刷新」查看附件。"
+	switch {
+	case v.uncertain:
+		hint = "请到游戏邮箱核对，助手不会重发未确认的领取请求。"
+	case d.settings.Get().MailAttachments:
+		hint = "已开启自动领取。手动和定时执行都保留原邮件。"
+	case len(rows) > 0:
+		hint = "在设置中开启「自动领取邮件附件」后，回首页执行。"
+	}
+	stats(l, stat{"邮件", fmt.Sprint(v.Count)}, stat{"有待领附件", fmt.Sprint(len(rows))})
+	if len(rows) == 0 {
+		status := "没有待领附件"
+		if v.uncertain {
+			status = "领取结果待核对"
+		} else if v.taken && len(v.Pending) == 0 {
+			status = "邮件附件已领取"
+		}
+		emptyTool(mailIcon, status, hint)
 		return
 	}
 	scrollBody(0, func() {
@@ -114,7 +130,7 @@ func mailView(l layout, v mailSummary) {
 			column("附件栏", .7, gold)
 			column("到期时间", 2, gold)
 		})
-		for _, a := range v.Pending {
+		for _, a := range rows {
 			tableRow(l, false, func() {
 				column(localDate(a.Created), 2, cream)
 				column(fmt.Sprint(a.Slots), .7, gold)
@@ -122,5 +138,5 @@ func mailView(l layout, v mailSummary) {
 			})
 		}
 	})
-	paragraph("按到期时间排序，未注明时间的排在最后。请在游戏中领取附件。")
+	paragraph(hint)
 }

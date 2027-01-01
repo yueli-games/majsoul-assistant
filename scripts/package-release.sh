@@ -43,7 +43,7 @@ fi
 MAJSOUL_RELEASE_TAG="$tag" MAJSOUL_LOCAL_ICON="$PWD/packaging/brand/ichihime.png" bash "$scripts/build.sh" "$target" "$PWD"
 test -z "$(git status --porcelain)"
 
-docs=(LICENSE README.md packaging/brand/{ichihime.png,NOTICE.md} docs/{tools.md,behavior.md} docs/screenshots/{home-v03.jpg,fixed-v03.jpg})
+docs=(LICENSE README.md packaging/brand/{ichihime.png,NOTICE.md} docs/{tools.md,behavior.md} docs/screenshots/{home.jpg,settings.jpg})
 for platform in "${platforms[@]}"; do
   dest="$stage/$platform"
   mkdir -p "$dest/packaging/brand" "$dest/docs/screenshots"

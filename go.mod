@@ -5,7 +5,7 @@ go 1.27.3
 require (
 	github.com/egoist/mygo v1.0.0-beta.10
 	github.com/tc-hib/winres v0.3.1
-	github.com/yueli-games/majsoul-go v0.0.0-20261231082256-50e444ba1f9e
+	github.com/yueli-games/majsoul-go v0.0.0-20270101034721-41e63af57cbf
 	golang.org/x/image v0.46.0
 	golang.org/x/net v0.59.0
 	golang.org/x/sys v0.48.0

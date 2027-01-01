@@ -22,10 +22,8 @@ import (
 // Public display metadata is pinned at build time. Neither the contents of
 // an account nor a server reply can change the list or construct a URL.
 type pictureSpec struct {
-	Character uint64 `json:"character,omitempty"`
-	Name      string `json:"name,omitempty"`
-	Path      string `json:"path"`
-	Digest    string `json:"sha256"`
+	Path   string `json:"path"`
+	Digest string `json:"sha256"`
 }
 
 const (
@@ -35,12 +33,12 @@ const (
 	jadePicture   = 100001
 )
 
-var galleryPathPattern = regexp.MustCompile(`^(deco/character/[a-zA-Z0-9_-]+/smallhead/smallhead|extendRes/items/[a-z_]+/[a-zA-Z0-9_-]+)\.png$`)
+var galleryPathPattern = regexp.MustCompile(`^extendRes/items/[a-z_]+/[a-zA-Z0-9_-]+\.png$`)
 
 func galleryDirectory() (string, error) {
 	base, err := os.UserCacheDir()
 	if err != nil {
-		return "", errors.New("无法定位本机图鉴缓存")
+		return "", errors.New("无法定位本机图标缓存")
 	}
 	return filepath.Join(base, "majsoul-assistant", "gallery"), nil
 }
@@ -87,11 +85,11 @@ func verifiedPNG(r io.Reader, digest string) ([]byte, error) {
 	}
 	sum := sha256.Sum256(data)
 	if len(data) > pictureLimit || hex.EncodeToString(sum[:]) != digest {
-		return nil, errors.New("图鉴文件校验未通过")
+		return nil, errors.New("图标文件校验未通过")
 	}
 	size, err := png.DecodeConfig(bytes.NewReader(data))
 	if err != nil || size.Width > 512 || size.Height > 512 {
-		return nil, errors.New("图鉴图片格式不符")
+		return nil, errors.New("图标图片格式不符")
 	}
 	return data, nil
 }
@@ -113,7 +111,7 @@ func cachePicture(ctx context.Context, client *http.Client, dir string, spec pic
 		return nil
 	}
 	if !galleryPathPattern.MatchString(spec.Path) {
-		return errors.New("图鉴路径无效")
+		return errors.New("图标路径无效")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, galleryOrigin+spec.Path, nil)
 	if err != nil {
@@ -162,7 +160,7 @@ func cacheGallery(ctx context.Context, progress func(int, int)) error {
 				}
 				spec := entries[i]
 				if err := cachePicture(ctx, client, dir, spec); err != nil {
-					cancel(fmt.Errorf("图鉴缓存中断（%s）%w", filepath.Base(spec.Path), err))
+					cancel(fmt.Errorf("图标缓存中断（%s）%w", filepath.Base(spec.Path), err))
 					return
 				}
 				mu.Lock()

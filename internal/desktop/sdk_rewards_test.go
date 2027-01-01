@@ -18,6 +18,7 @@ import (
 // Bind the SDK's generated services to a local ledger. No socket, real
 // credentials or game action is involved.
 type rewardFixture struct {
+	mailFixture
 	t                                       *testing.T
 	profile                                 majsoul.Profile
 	claimed, playing, paid                  bool
@@ -137,6 +138,8 @@ func (f *rewardFixture) Actions(names ...string) (lobby.Actions, error) {
 			case "rank changed":
 				f.profile.FourPlayer.ID = 10501
 			}
+		case catalog.TakeAttachmentFromMail:
+			return f.takeMail(req.(*lq.ReqTakeAttachment).MailId)
 		case catalog.GainReviveCoin:
 			if f.coinError != nil {
 				return f.coinError

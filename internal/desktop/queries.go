@@ -48,7 +48,7 @@ var toolCatalog = []toolSpec{
 	{keyTasks, "任务", "每日进度、奖励与领取状态", 2 * time.Minute, readTasks},
 	{keyBag, "仓库", "按名称或编号查找物品和礼物", 2 * time.Minute, readBag},
 	{keyShop, "杂货屋", "查看今日货架、单价和剩余库存", profileLifetime, readShop},
-	{keyCharacters, "雀士", "查看雀士、羁绊、契约、装扮和喜好礼物", 5 * time.Minute, readCharacters},
+	{keyCharacters, "雀士", "查看已拥有的雀士、羁绊、契约与喜好礼物", 5 * time.Minute, readCharacters},
 	{keyAchievements, "成就", "按达成时间浏览已解锁的成就", 5 * time.Minute, readAchievements},
 	{keyMail, "邮件", "查看附件数量和到期时间，不显示正文", time.Minute, readMail},
 	{keyFriends, "友人", "查看在线、对局中和好友位数量", time.Minute, readFriends},
@@ -79,6 +79,7 @@ type toolClient interface {
 	ticketReader
 	rewardReader
 	verifyShop(context.Context) error
+	mailReader
 	collectionReader
 }
 
@@ -87,11 +88,9 @@ type collectionReader interface {
 	RankStats(context.Context) (majsoul.RankStats, error)
 	Favorites(context.Context) (majsoul.Favorites, error)
 	DailyTasks(context.Context) (majsoul.DailyTasks, error)
-	Bag(context.Context) ([]majsoul.Item, error)
 	Shop(context.Context) (majsoul.Shop, error)
 	Characters(context.Context) (majsoul.Characters, error)
 	Achievements(context.Context) (majsoul.Achievements, error)
-	Mailbox(context.Context) (majsoul.Mailbox, error)
 	Friends(context.Context) (majsoul.Friends, error)
 }
 

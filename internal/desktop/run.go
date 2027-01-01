@@ -32,7 +32,7 @@ func Run() {
 		fmt.Println(`雀魂助手  ·  国际中文服
 直接运行                 打开桌面窗口
 --tools                  离线列出只读工具和查询名称
---cache-art              缓存公开图鉴，不读取账号或登录
+--cache-art              缓存物品与礼物图标，不读取账号或登录
 --query records,tasks    一次登录查询指定项目，输出 JSON
 --query all              一次登录查询全部工具，输出 JSON
 --status                 查询铜币和复活币状态
@@ -47,8 +47,8 @@ func Run() {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
 		if err := cacheGallery(ctx, func(done, total int) {
-			if done%50 == 0 || done == total {
-				fmt.Printf("图鉴缓存  %d / %d\n", done, total)
+			if done%10 == 0 || done == total {
+				fmt.Printf("图标缓存  %d / %d\n", done, total)
 			}
 		}); err != nil {
 			log.Fatal(err)

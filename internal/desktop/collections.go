@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"context"
 	"slices"
+
+	"github.com/yueli-games/majsoul-go"
 )
 
 type bagItem struct {
@@ -21,13 +23,17 @@ func readBag(ctx context.Context, r *reader) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	return summarizeBag(bag), nil
+}
+
+func summarizeBag(bag []majsoul.Item) bagInfo {
 	out := bagInfo{Items: make([]bagItem, 0, len(bag))}
 	for _, row := range bag {
 		id := uint64(row.ID)
 		out.Items = append(out.Items, bagItem{ID: id, itemMeta: items[id], Count: uint64(row.Count)})
 	}
 	slices.SortFunc(out.Items, func(a, b bagItem) int { return cmp.Compare(a.ID, b.ID) })
-	return out, nil
+	return out
 }
 
 type shelfItem struct {

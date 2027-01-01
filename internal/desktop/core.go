@@ -22,11 +22,11 @@ import (
 )
 
 type Settings struct {
-	Mode, Start, End, Seed                      string
-	Enabled, AutoBuyGifts, CatchUp, MonthTicket bool
-	CleanupPending                              bool
-	ChangedDate                                 string
-	EarliestToday                               int
+	Mode, Start, End, Seed                                       string
+	Enabled, AutoBuyGifts, CatchUp, MonthTicket, MailAttachments bool
+	CleanupPending                                               bool
+	ChangedDate                                                  string
+	EarliestToday                                                int
 }
 type Day struct {
 	Date      string
@@ -588,6 +588,15 @@ func (m Manager) runWith(mode string, open openSession) (text string, e error) {
 	if mode == "query" {
 		return rewardStatus(account), nil
 	}
-	plan := m.rewards(s, m.stillActive, m.cacheAccount)
+	plan := m.rewards(s, func() error {
+		current, err := m.settings()
+		if err != nil {
+			return err
+		}
+		if !current.Enabled || current != s {
+			return errors.New("执行设置已变化，停止后续操作")
+		}
+		return nil
+	}, m.cacheAccount)
 	return plan.run(ctx, c, account)
 }

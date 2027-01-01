@@ -33,6 +33,7 @@ type rewardClient interface {
 	CheckWriteVersion(context.Context) error
 	profileReader
 	ticketReader
+	mailReader
 	rewardReader
 	verifyShop(context.Context) error
 	Shop(context.Context) (majsoul.Shop, error)
@@ -67,7 +68,12 @@ func fetchRewardState(ctx context.Context, c rewardReader, s Snapshot) (Snapshot
 	if err != nil {
 		return Snapshot{}, gameError(err)
 	}
-	s.Claimed, s.Game = revive.Claimed, majsoul.GameUncertain
+	s.Claimed = revive.Claimed
+	return fetchGameState(ctx, c, s)
+}
+
+func fetchGameState(ctx context.Context, c rewardReader, s Snapshot) (Snapshot, error) {
+	s.Game = majsoul.GameUncertain
 	state, err := c.Queries().Server.FetchGamingInfo(ctx)
 	if err != nil {
 		return s, gameError(err)
@@ -102,15 +108,17 @@ func rewardStatus(s Snapshot) string {
 }
 
 type rewardPlan struct {
-	manager       Manager
-	buy, month    bool
-	observeTicket func(ticketInfo)
-	beforeWrite   func() error
-	observe       func(Snapshot) error
+	manager          Manager
+	buy, month, mail bool
+	observeMail      func(mailSummary)
+	observeBag       func(bagInfo)
+	observeTicket    func(ticketInfo)
+	beforeWrite      func() error
+	observe          func(Snapshot) error
 }
 
 func (m Manager) rewards(s Settings, beforeWrite func() error, observe func(Snapshot) error) rewardPlan {
-	return rewardPlan{manager: m, buy: s.AutoBuyGifts, month: s.MonthTicket,
+	return rewardPlan{manager: m, buy: s.AutoBuyGifts, month: s.MonthTicket, mail: s.MailAttachments,
 		beforeWrite: beforeWrite, observe: observe}
 }
 
@@ -135,6 +143,9 @@ func (p rewardPlan) run(ctx context.Context, c rewardClient, s Snapshot) (string
 	if p.month {
 		permissions = append(permissions, catalog.PayMonthTicket)
 	}
+	if p.mail {
+		permissions = append(permissions, catalog.TakeAttachmentFromMail)
+	}
 	actions, err := c.Actions(permissions...)
 	if err != nil {
 		return "", gameError(err)
@@ -156,14 +167,23 @@ func (p rewardPlan) run(ctx context.Context, c rewardClient, s Snapshot) (string
 			}
 		}
 	}
-	text, err := p.claimCoins(ctx, c, actions, s)
-	if monthText == "" {
+	coins, err := p.claimCoins(ctx, c, actions, s)
+	text := rewardText(monthText, coins)
+	if err != nil || !p.mail {
 		return text, err
 	}
-	if text == "" {
-		return monthText, err
+	mail, err := p.claimMail(ctx, c, actions.Mailbox, s)
+	return rewardText(text, mail), err
+}
+
+func rewardText(a, b string) string {
+	if a == "" {
+		return b
 	}
-	return monthText + " · " + text, err
+	if b == "" {
+		return a
+	}
+	return a + " · " + b
 }
 
 // First check before reserving funds. The SDK repeats the same condition
@@ -196,6 +216,9 @@ func (p rewardPlan) claimCoins(ctx context.Context, c rewardClient, actions lobb
 		return "", errors.New("四麻或三麻段位未核实，未买礼物或领币，请刷新")
 	}
 	if rank != 4 {
+		if p.mail {
+			return "段位不适用，跳过复活币", nil
+		}
 		return "", errors.New("当前不是雀豪，未操作")
 	}
 	if err := p.checkWallet(c, s); err != nil {

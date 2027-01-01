@@ -124,6 +124,16 @@ func (d *desk) itemArt(id uint64, size float32) {
 	}
 }
 
+func galleryItemName(id uint64) string {
+	switch id {
+	case copperPicture:
+		return "铜币"
+	case jadePicture:
+		return "辉玉"
+	}
+	return items[id].Name
+}
+
 func itemFrame(id uint64, height float32, body func()) {
 	tint := gold
 	if giftKind(id) > 0 {

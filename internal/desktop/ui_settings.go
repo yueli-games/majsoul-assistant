@@ -9,11 +9,11 @@ import (
 )
 
 type scheduleForm struct {
-	mode                 *ui.Signal[int]
-	start, end           *ui.Signal[string]
-	buy, catchUp, ticket *ui.Signal[bool]
-	saved                *ui.Signal[Settings]
-	message              *ui.Signal[string]
+	mode                       *ui.Signal[int]
+	start, end                 *ui.Signal[string]
+	buy, catchUp, ticket, mail *ui.Signal[bool]
+	saved                      *ui.Signal[Settings]
+	message                    *ui.Signal[string]
 }
 
 func scheduleMode(v Settings) int {
@@ -25,7 +25,7 @@ func scheduleMode(v Settings) int {
 
 func newScheduleForm(v Settings) scheduleForm {
 	return scheduleForm{mode: ui.NewSignal(scheduleMode(v)), start: ui.NewSignal(v.Start), end: ui.NewSignal(v.End),
-		buy: ui.NewSignal(v.AutoBuyGifts), catchUp: ui.NewSignal(v.CatchUp), ticket: ui.NewSignal(v.MonthTicket),
+		buy: ui.NewSignal(v.AutoBuyGifts), catchUp: ui.NewSignal(v.CatchUp), ticket: ui.NewSignal(v.MonthTicket), mail: ui.NewSignal(v.MailAttachments),
 		saved: ui.NewSignal(v), message: ui.NewSignal("")}
 }
 
@@ -50,6 +50,7 @@ func (f scheduleForm) show(v Settings) {
 	f.buy.Set(v.AutoBuyGifts)
 	f.catchUp.Set(v.CatchUp)
 	f.ticket.Set(v.MonthTicket)
+	f.mail.Set(v.MailAttachments)
 }
 
 func (f scheduleForm) value() Settings {
@@ -57,12 +58,12 @@ func (f scheduleForm) value() Settings {
 	if f.mode.Get() == 1 {
 		mode = "random"
 	}
-	return Settings{Mode: mode, Start: f.start.Get(), End: f.end.Get(), AutoBuyGifts: f.buy.Get(), CatchUp: f.catchUp.Get(), MonthTicket: f.ticket.Get()}
+	return Settings{Mode: mode, Start: f.start.Get(), End: f.end.Get(), AutoBuyGifts: f.buy.Get(), CatchUp: f.catchUp.Get(), MonthTicket: f.ticket.Get(), MailAttachments: f.mail.Get()}
 }
 func (f scheduleForm) dirty() bool {
 	a, b := f.value(), f.saved.Get()
 	return a.Mode != b.Mode || a.Start != b.Start || (a.Mode == "random" && a.End != b.End) ||
-		a.AutoBuyGifts != b.AutoBuyGifts || a.CatchUp != b.CatchUp || a.MonthTicket != b.MonthTicket
+		a.AutoBuyGifts != b.AutoBuyGifts || a.CatchUp != b.CatchUp || a.MonthTicket != b.MonthTicket || a.MailAttachments != b.MailAttachments
 }
 
 func (d *desk) saveSettings() {
@@ -94,7 +95,7 @@ func (d *desk) nightPage(l layout, p page) {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(l.height(6, 10), margin, l.height(10, 23))).Children(func() {
 		ui.Row().Style(fullRow(l.width(7, 11, 16)), s.NoShrink(true), s.Padding(0, 0, l.height(5, 9), 0)).Children(func() {
 			h := l.height(34, 40)
-			ui.Show(func() bool { return p == galleryPage || p == toolsPage && d.selected.Get() != "" }, func() {
+			ui.Show(func() bool { return p == toolsPage && d.selected.Get() != "" }, func() {
 				ui.ButtonBase().Label("全部工具").Tooltip("返回全部工具").Style(s.Width(h), s.Height(h), s.Cursor(s.CursorPointer)).
 					Draw(frame(dark)).OnClick(func() { d.openTool("") }).Children(func() { glyph(backIcon, 21, gold) })
 			})
@@ -112,10 +113,6 @@ func (d *desk) nightPage(l layout, p page) {
 		})
 		if p == toolsPage {
 			d.tools(l)
-			return
-		}
-		if p == galleryPage {
-			d.offlineGallery(l)
 			return
 		}
 		ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Justify(s.Center)).Children(func() {
@@ -224,8 +221,11 @@ func (d *desk) preferences(l layout) {
 		ui.Checkbox(f.catchUp, "错过后当天补领").Style(s.FontSize(15))
 		divider()
 		subheading("领取内容")
-		ui.Checkbox(f.ticket, "顺便领月卡辉玉").Style(s.FontSize(15))
-		paragraph("没有月卡或月卡已到期时自动跳过，不购买或续费。")
+		ui.Row().Style(fullRow(l.width(18, 32, 40)), s.NoShrink(true)).Children(func() {
+			ui.Checkbox(f.ticket, "顺便领月卡辉玉").Style(s.FontSize(15))
+			ui.Checkbox(f.mail, "自动领取邮件附件").Style(s.FontSize(15))
+		})
+		paragraph("没有月卡会跳过，不会续费。先处理复活币，再领附件，保留邮件。")
 		ui.Row().Style(fullRow(8), s.NoShrink(true)).Children(func() {
 			ui.Checkbox(f.buy, "自动购买礼物").Style(s.FontSize(15))
 			ui.Box().Style(flex())
@@ -266,6 +266,8 @@ func (d *desk) help(l layout) {
 		paragraph("每页缓存 1～5 分钟，过期后再进入会自动查询。点「刷新」重查本页，点「刷新全部」同步账户、铜币、定时状态和所有工具。查询可取消，不会购买或领奖。")
 		subheading("立即执行与定时")
 		paragraph("点首页「立即执行」按已保存的设置领取一次，无需启用定时。启用定时后，关闭窗口也能执行，电脑需开机、登录系统并联网。在设置的「运行记录」里查看结果。")
+		subheading("邮件附件")
+		paragraph("勾选「自动领取邮件附件」并保存后，手动和定时执行都会优先领取快到期的附件。打开邮件页或刷新只会查询。若领取未确认，请到游戏邮箱核对，助手不会重复发送这封邮件的领取请求。")
 		subheading("领币与礼物")
 		paragraph("最高段位为雀豪、今天未领且余额低于 18,000 铜币时可领。开启自动购买礼物后，领取前会尽量买满，先买蓝色（75,000 铜币），再买绿色（15,000 铜币）。库存或额度不足以领币时，整单不买。")
 		paragraph("本机每个账户手动和定时合计每天最多花 " + formatCoins(giftDailyLimit) + " 铜币，北京时间 05:00 重置。购买结果未确认时，当天暂停买礼物，请到游戏内核对。")

@@ -11,7 +11,7 @@ import (
 )
 
 // Keep a decoded picture while a visible card uses it. Scrolling through
-// a long list must not pin every costume bitmap for the life of the window.
+// a long list must not pin every icon for the life of the window.
 type galleryView struct {
 	dir     string
 	images  map[uint64]weak.Pointer[ui.Bitmap]
@@ -20,9 +20,6 @@ type galleryView struct {
 	syncing *ui.Signal[bool]
 	cancel  context.CancelFunc
 	done    chan struct{}
-	tab     *ui.Signal[int]
-	search  [3]*ui.Signal[string]
-	chosen  *ui.Signal[uint64]
 }
 
 func newGallery() *galleryView {
@@ -31,8 +28,6 @@ func newGallery() *galleryView {
 	return &galleryView{
 		dir: dir, images: make(map[uint64]weak.Pointer[ui.Bitmap]), ready: ui.NewSignal(ready),
 		status: ui.NewSignal(""), syncing: ui.NewSignal(false),
-		tab: ui.NewSignal(0), chosen: ui.NewSignal[uint64](0),
-		search: [3]*ui.Signal[string]{ui.NewSignal(""), ui.NewSignal(""), ui.NewSignal("")},
 	}
 }
 
@@ -53,7 +48,7 @@ func (d *desk) startGallery() {
 	g.done = make(chan struct{})
 	done := g.done
 	g.syncing.Set(true)
-	g.status.Set("正在核对图鉴")
+	g.status.Set("正在核对图标")
 	go func() {
 		defer close(done)
 		defer cancel()
@@ -78,7 +73,7 @@ func (d *desk) startGallery() {
 			switch {
 			case err == nil:
 				g.ready.Set(true)
-				g.status.Set("图鉴已就绪")
+				g.status.Set("图标已就绪")
 			case errors.Is(err, context.Canceled):
 				g.status.Set("已暂停，已验证的图片会保留")
 			default:
@@ -90,8 +85,8 @@ func (d *desk) startGallery() {
 
 func (d *desk) galleryControls(l layout) {
 	g := d.gallery
-	subheading("原版图鉴")
-	paragraph("从 files.riichi.moe 缓存固定图集，约 59 MiB。不读取账户，浏览时不访问图站。")
+	subheading("物品与礼物图标")
+	paragraph("可从 files.riichi.moe 缓存 76 张图标，约 2 MiB。领奖无需下载，浏览时只读本机缓存。")
 	ui.Row().Style(fullRow(10)).Children(func() {
 		ui.Text(func() string {
 			if text := g.status.Get(); text != "" {
@@ -100,9 +95,8 @@ func (d *desk) galleryControls(l layout) {
 			if g.ready.Get() {
 				return "已缓存到本机"
 			}
-			return "尚未完成缓存"
+			return "可选下载"
 		}).Style(flex(), s.FontSize(l.width(13, 14, 15)), s.TextColor(soft), s.MaxLines(2)).TooltipTruncated()
-		button("离线图鉴", azure, 36, 15, func() { d.open(galleryPage) })
 		ui.Show(g.syncing, func() {
 			button("暂停缓存", plum, 36, 15, func() {
 				if g.cancel != nil {
@@ -110,7 +104,7 @@ func (d *desk) galleryControls(l layout) {
 				}
 			})
 		}, func() {
-			ui.Show(g.ready, func() { button("校验图鉴", dark, 36, 15, d.startGallery) }, func() { button("缓存图鉴", sun, 36, 15, d.startGallery) })
+			ui.Show(g.ready, func() { button("校验图标", dark, 36, 15, d.startGallery) }, func() { button("缓存图标", sun, 36, 15, d.startGallery) })
 		})
 	})
 }
@@ -143,11 +137,13 @@ func (g *galleryView) icon(id uint64, size float32) {
 			ui.Image(img).Fit(ui.Contain).Style(s.Width(size), s.Height(size), s.Radius(min(size*.15, 8)), s.Overflow(s.Clip), s.NoShrink(true)).IgnoreInput(true)
 			return
 		}
-		ui.Box().Style(s.Width(size), s.Height(size), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-			if size >= 42 {
+		// Compact icons sit beside a text label. Only a full item tile
+		// needs a reserved image area and an explicit cache status.
+		if size >= 42 {
+			ui.Box().Style(s.Width(size), s.Height(size), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 				ui.Text(g.missing(id)).Style(s.FontSize(12), s.TextColor(soft))
-			}
-		})
+			})
+		}
 	})
 }
 
@@ -156,7 +152,7 @@ func (g *galleryView) missing(id uint64) string {
 		return "未收录"
 	}
 	if g.ready.Peek() {
-		return "请校验图鉴"
+		return "请校验"
 	}
 	return "待缓存"
 }

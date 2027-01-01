@@ -23,11 +23,10 @@ type itemMeta struct {
 	Category uint64 `json:"category"`
 }
 type profile struct {
-	Name        string `json:"name"`
-	CV          string `json:"cv"`
-	Birthday    string `json:"birthday,omitempty"`
-	Favorite    int    `json:"favorite"`
-	InitialSkin uint64 `json:"initial_skin"`
+	Name     string `json:"name"`
+	CV       string `json:"cv"`
+	Birthday string `json:"birthday,omitempty"`
+	Favorite int    `json:"favorite"`
 }
 
 var giftFamilies = [...]string{"", "曲奇", "游戏机", "美术品", "酒", "宝石", "熊公仔", "同人志", "洋装"}

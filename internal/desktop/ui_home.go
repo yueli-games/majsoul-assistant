@@ -29,6 +29,7 @@ func (d *desk) home(l layout) {
 					})
 				}
 				d.copperBalance(l)
+				ui.Show(func() bool { return !d.editing.Get() }, func() { d.mailGift(l) })
 			}, func() {
 				logo(l.height(l.width(110, 145, 164), l.width(110, 163, 214)))
 				ui.Box().Style(flex())
@@ -159,6 +160,9 @@ func (d *desk) authorize() {
 			d.results[keyRevive].Set(&queryResult{Tool: keyRevive, Checked: d.session.profileAt, Data: a.coins()})
 			d.connected.Set(true)
 			d.editing.Set(false)
+			if d.page.Peek() == homePage && d.session.client != nil && sameLogin(d.loginFile, d.session.identity) {
+				d.startRead("month,mail", true)
+			}
 		}, nil
 	})
 }
@@ -246,6 +250,9 @@ func (d *desk) executeButton(h, font float32) {
 		if s.AutoBuyGifts {
 			text += "自动购买礼物每天最多花 " + formatCoins(giftDailyLimit) + " 铜币。"
 		}
+		if s.MailAttachments {
+			text += "最后领取邮件附件。"
+		}
 		return text + "请先结束对局。"
 	}
 	ui.Show(func() bool { return d.busy.Get() == "执行中" }, func() {
@@ -268,6 +275,7 @@ func (d *desk) executeNow() {
 	d.unscheduleRead()
 	settings, login, accountID := d.settings.Peek(), d.loginFile, d.accountID
 	month := d.results[keyMonth].Peek()
+	mail := d.results[keyMail].Peek()
 	d.work("执行中", func() (func(), error) {
 		result, err := d.session.runNow(d.lifetime, settings, login, accountID)
 		return func() {
@@ -281,6 +289,11 @@ func (d *desk) executeNow() {
 					month = result.month
 				}
 				d.results[keyMonth].Set(month)
+				if settings.MailAttachments {
+					mail = result.mail
+					d.results[keyBag].Set(result.bag)
+				}
+				d.results[keyMail].Set(mail)
 			}
 			if err == nil {
 				d.briefNotice(result.message)

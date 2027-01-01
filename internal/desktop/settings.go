@@ -33,6 +33,9 @@ func applyEdits(base, edit, disk Settings) Settings {
 	if edit.MonthTicket != base.MonthTicket {
 		disk.MonthTicket = edit.MonthTicket
 	}
+	if edit.MailAttachments != base.MailAttachments {
+		disk.MailAttachments = edit.MailAttachments
+	}
 	if edit.CatchUp != base.CatchUp {
 		disk.CatchUp = edit.CatchUp
 	}
